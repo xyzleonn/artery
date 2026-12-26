@@ -4,7 +4,7 @@ namespace assets
 
 const MONO: str = "font-family=\"ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace\""
 
-/// o bone, s shadow, r marrow, h highlight, d deep red.
+/// o bone, s shadow, r marrow, h highlight, d deep red. view.blood draws the same rows.
 fn bone() -> Vec<str> {
     [
         "..oooo................oooo..",
