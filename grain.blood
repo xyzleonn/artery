@@ -1,0 +1,127 @@
+namespace artery
+
+// The grain drawing for the logo inside the window. tools/assets.blood runs on its own,
+// so it carries the same functions for the SVG pictures.
+
+@derive(Copy)
+struct GrainDisc {
+    x: f32
+    y: f32
+    r: f32
+}
+
+struct GrainArt {
+    side: u64
+    levels: Vec<u8>
+}
+
+fn grain_hash(x: u64, y: u64, seed: u64) -> f32 {
+    let a = (x * 374761393 + y * 668265263 + seed * 2246822519) % 4294967296
+    let b = ((a ^ (a >> 13u64)) * 1274126177) % 4294967296
+    ((b ^ (b >> 16u64)) % 65536).to_f32() / 65536.0
+}
+
+/// Smooth value noise with one random value every `cell` grains.
+fn grain_noise(x: u64, y: u64, cell: u64, seed: u64) -> f32 {
+    let gx = x / cell
+    let gy = y / cell
+    let fx = (x % cell).to_f32() / cell.to_f32()
+    let fy = (y % cell).to_f32() / cell.to_f32()
+    let u = fx * fx * (3.0 - 2.0 * fx)
+    let v = fy * fy * (3.0 - 2.0 * fy)
+    let top = grain_hash(gx, gy, seed) * (1.0 - u) + grain_hash(gx + 1, gy, seed) * u
+    let bottom = grain_hash(gx, gy + 1, seed) * (1.0 - u) + grain_hash(gx + 1, gy + 1, seed) * u
+    top * (1.0 - v) + bottom * v
+}
+
+/// The 8 by 8 ordered-dither threshold, between 0 and 1.
+fn grain_bayer(x: u64, y: u64) -> f32 {
+    let value: u64 = 0
+    let scale: u64 = 16
+    for bit in 0..3u64 {
+        let bx = (x >> bit) & 1
+        let by = (y >> bit) & 1
+        value += scale * (((bx ^ by) << 1u64) | by)
+        scale = scale / 4
+    }
+    (value.to_f32() + 0.5) / 64.0
+}
+
+/// The height of a rounded solid made of all the discs.
+fn grain_heights(discs: Vec<GrainDisc>, side: u64) -> Vec<f32> {
+    let z: Vec<f32> = Vec.filled<f32>(side * side, 0.0)
+    for d in discs {
+        let x0 = std.num.max(d.x - d.r, 0.0).to_u64()
+        let y0 = std.num.max(d.y - d.r, 0.0).to_u64()
+        let x1 = std.num.min((d.x + d.r).to_u64() + 2, side)
+        let y1 = std.num.min((d.y + d.r).to_u64() + 2, side)
+        for j in y0..y1 {
+            for i in x0..x1 {
+                let dx = i.to_f32() - d.x
+                let dy = j.to_f32() - d.y
+                let rest = d.r * d.r - dx * dx - dy * dy
+                if rest <= 0.0 { continue }
+                let height = std.f32.sqrt(rest)
+                if height > z[j * side + i] { z[j * side + i] = height }
+            }
+        }
+    }
+    move z
+}
+
+fn grain_smooth(z: Vec<f32>, side: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled<f32>(side * side, 0.0)
+    for j in 1..side - 1 {
+        for i in 1..side - 1 {
+            let at = j * side + i
+            out[at] = (z[at] + z[at - 1] + z[at + 1] + z[at - side] + z[at + side]) / 5.0
+        }
+    }
+    move out
+}
+
+/// Lights the solid, adds craters and grain. The first crater is the selected one and throws rays.
+/// Levels are 0 for empty ground and 1 to 4 from dim to bright.
+fn grain_art(discs: Vec<GrainDisc>, craters: Vec<GrainDisc>, side: u64) -> GrainArt {
+    let z = grain_heights(discs, side)
+    let soft = grain_smooth(grain_smooth(grain_smooth(z, side), side), side)
+    let levels: Vec<u8> = Vec.filled<u8>(side * side, 0u8)
+    for j in 1..side - 1 {
+        for i in 1..side - 1 {
+            let at = j * side + i
+            if z[at] <= 0.0 { continue }
+            let nx = (soft[at - 1] - soft[at + 1]) / 2.0
+            let ny = (soft[at - side] - soft[at + side]) / 2.0
+            let length = std.f32.sqrt(nx * nx + ny * ny + 1.0)
+            // The light comes from the upper left.
+            let dot = std.num.clamp((nx * -0.55 + ny * -0.6 + 0.58) / (length * 1.0), 0.0, 1.0)
+            let v = dot * std.f32.sqrt(std.f32.sqrt(dot)) * 0.85 + 0.07
+            v = v * (0.62 + 0.42 * grain_noise(i, j, 14, 1) + 0.2 * grain_noise(i, j, 5, 2))
+            for n in 0..craters.len() {
+                let c = craters[n]
+                let dx = i.to_f32() - c.x
+                let dy = j.to_f32() - c.y
+                let far = std.f32.sqrt(dx * dx + dy * dy)
+                let lit = (dx * 0.55 + dy * 0.6) / (far + 0.001)
+                if far < c.r * 0.85 { v = v * (0.62 + 0.35 * std.num.clamp(lit, 0.0, 1.0)) }
+                let edge = (far - c.r) / (c.r * 0.22 + 0.6)
+                if edge < 3.0 && edge > -3.0 {
+                    v += std.f32.exp(-(edge * edge)) * (0.1 + 0.32 * std.num.clamp(lit, -0.4, 1.0))
+                }
+                if n == 0 && far > c.r && far < c.r * 5.0 {
+                    let reach = (far - c.r) / (c.r * 1.5)
+                    let ray = 0.5 + 0.5 * std.f32.sin(std.f32.atan2(dy, dx) * 9.0 + grain_noise(i, j, 9, 3) * 7.0)
+                    let burst = std.f32.exp(-(reach * reach)) * ray
+                    v += burst * 0.8
+                    if grain_hash(i, j, 4) < burst * 0.55 { v += 0.7 }
+                }
+            }
+            let threshold = grain_bayer(i, j) * 0.6 + grain_hash(i, j, 5) * 0.4
+            let scaled = std.num.clamp(v, 0.0, 1.0) * 4.0
+            let level = scaled.to_u64()
+            if scaled - level.to_f32() > threshold { level += 1 }
+            levels[at] = std.num.min(level, 4).to_u8()
+        }
+    }
+    GrainArt { side: side, levels: move levels }
+}

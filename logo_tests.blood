@@ -3,8 +3,8 @@ namespace artery
 test "the icon is drawn on a clear ground" {
     let px = logo_pixels(64)
     assert px.len() == 64 * 64 * 4
-    // A corner is clear; the foot of the trunk is solid red.
+    // A corner is clear; the foot of the trunk is opaque and red.
     assert px[3] == 0u8
     let foot: u64 = (58u64 * 64 + 31) * 4
-    assert px[foot + 3] == 255u8 && px[foot] == 220u8
+    assert px[foot + 3] == 255u8 && px[foot] > px[foot + 1]
 }
