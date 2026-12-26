@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 fn names(entries: Vec<Entry>) -> str {
     let out = ""
@@ -21,7 +21,7 @@ fn refused(dir: str, from: str, to: str) -> bool needs { std.sys.Fs } {
 
 test "folders come first and case is ignored" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "b.txt"), "x")?
         std.sys.write_text(std.path.join(t.path(), "A.txt"), "x")?
@@ -34,7 +34,7 @@ test "folders come first and case is ignored" {
 
 test "rename and new folder never write over anything" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "one")?
         std.sys.write_text(std.path.join(t.path(), "b"), "two")?

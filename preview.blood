@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 // The right column: the first lines of a text file, or a small copy of a picture or video.
 // `ffmpegthumbnailer` makes the small copies in the background; `pkg/image` reads them.
@@ -131,7 +131,7 @@ pub fn start_thumbs(mut s: State) needs { std.sys.Fs, std.sys.Process } {
         if !tidy { s.note = "cannot clean up ${s.making}" }
         s.making = ""
     }
-    let status = std.path.join(s.run_dir, "marrow-thumbs-${std.perf.now_ns()}")
+    let status = std.path.join(s.run_dir, "artery-thumbs-${std.perf.now_ns()}")
     let args: Vec<str> = if s.wait {
         ["-c", THUMBS.clone(), "sh", status.clone()]
     } else {

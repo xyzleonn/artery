@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Marrow for this user.
+# Installs Artery for this user.
 #   ./install.sh              build, then add the program and its app menu entry
 #   ./install.sh --default    also make it the file manager ("open folder", and Super+E in blood-dotfiles)
 #   ./install.sh --undefault  give that back to what you had before
@@ -7,7 +7,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 settings="$HOME/.config/rice/settings.json"
 # What opened folders before --default, so that --undefault can give it back.
-previous="${XDG_STATE_HOME:-$HOME/.local/state}/marrow/previous"
+previous="${XDG_STATE_HOME:-$HOME/.local/state}/artery/previous"
 
 # The "files" entry of the settings file of hyprland-rice and blood-dotfiles, if there is one.
 read_setting() {
@@ -46,26 +46,26 @@ fi
 bin="$HOME/.local/bin"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
-lib="$HOME/.local/lib/marrow"
+lib="$HOME/.local/lib/artery"
 mkdir -p "$bin" "$lib" "$apps" "$icons"
 # Replacing by rename works while an old window is still open.
-cp "$here/build/marrow" "$lib/marrow.new"
-mv "$lib/marrow.new" "$lib/marrow"
+cp "$here/build/artery" "$lib/artery.new"
+mv "$lib/artery.new" "$lib/artery"
 # A small launcher turns off the MangoHud overlay, however the program is started.
-cat > "$bin/marrow.new" <<LAUNCH
+cat > "$bin/artery.new" <<LAUNCH
 #!/bin/sh
-DISABLE_MANGOHUD=1 exec "$lib/marrow" "\$@"
+DISABLE_MANGOHUD=1 exec "$lib/artery" "\$@"
 LAUNCH
-chmod +x "$bin/marrow.new"
-mv "$bin/marrow.new" "$bin/marrow"
-cp "$here/data/marrow.svg" "$icons/marrow.svg"
-cat > "$apps/marrow.desktop" <<DESKTOP
+chmod +x "$bin/artery.new"
+mv "$bin/artery.new" "$bin/artery"
+cp "$here/data/artery.svg" "$icons/artery.svg"
+cat > "$apps/artery.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Marrow
+Name=Artery
 Comment=File explorer
-Exec=$bin/marrow %f
-Icon=marrow
+Exec=$bin/artery %f
+Icon=artery
 Terminal=false
 Categories=System;FileManager;
 MimeType=inode/directory;
@@ -79,8 +79,8 @@ if [ "${1:-}" = --default ]; then
         mkdir -p "$(dirname "$previous")"
         { read_setting; xdg-mime query default inode/directory; } >"$previous"
     fi
-    use_files "$bin/marrow" marrow.desktop
-    echo "Marrow is now the file manager. Undo with: $here/install.sh --undefault"
+    use_files "$bin/artery" artery.desktop
+    echo "Artery is now the file manager. Undo with: $here/install.sh --undefault"
 else
     echo "Installed. Make it the file manager with: $here/install.sh --default"
 fi

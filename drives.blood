@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 // Drives in the sidebar. `lsblk` lists them; `udisksctl` mounts and ejects without root.
 

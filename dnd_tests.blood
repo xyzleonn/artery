@@ -1,28 +1,28 @@
-namespace marrow
+namespace artery
 
 test "a press says what would be dragged, and a drop moves or copies it" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "into"))?
         std.sys.write_text(std.path.join(t.path(), "a #1.txt"), "x")?
         let s = State { run_dir: t.path(), pid: "test", wait: true }
         enter(mut s, t.path(), "")
         update(mut s, .Pick(1, 1))
-        let offered = std.sys.Fs.read_text(std.path.join(t.path(), "marrow-test.drag"))?
+        let offered = std.sys.Fs.read_text(std.path.join(t.path(), "artery-test.drag"))?
         assert offered == "${file_uri(std.path.join(t.path(), "a #1.txt"))}\r\n"
         assert offered.contains("a%20%231.txt")
 
         // Our own drag onto the folder moves.
         update(mut s, .Over(std.path.join(t.path(), "into")))
-        std.sys.write_text(std.path.join(t.path(), "marrow-test.drop"), "own\n$offered")?
+        std.sys.write_text(std.path.join(t.path(), "artery-test.drop"), "own\n$offered")?
         assert take_drop(mut s)
         assert !taken(std.path.join(t.path(), "a #1.txt"))
         assert taken(std.path.join(t.path(), "into/a #1.txt"))
 
         // Another program's drag copies, into the shown folder.
         update(mut s, .Over(""))
-        std.sys.write_text(std.path.join(t.path(), "marrow-test.drop"), "other\n${file_uri(std.path.join(t.path(), "into/a #1.txt"))}\r\n")?
+        std.sys.write_text(std.path.join(t.path(), "artery-test.drop"), "other\n${file_uri(std.path.join(t.path(), "into/a #1.txt"))}\r\n")?
         assert take_drop(mut s)
         assert taken(std.path.join(t.path(), "a #1.txt")) && taken(std.path.join(t.path(), "into/a #1.txt"))
         assert !take_drop(mut s)
@@ -31,7 +31,7 @@ test "a press says what would be dragged, and a drop moves or copies it" {
 
 test "a folder opens when the button is let go, not when it is pressed" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
         let s = State {}

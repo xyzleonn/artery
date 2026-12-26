@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 fn here(s: State) -> str {
     if current(s) is .Some(i) { s.entries[i].name.clone() } else { "" }
@@ -6,7 +6,7 @@ fn here(s: State) -> str {
 
 test "moving in and out keeps the cursor on where you came from" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
         std.sys.Fs.create_dir(std.path.join(t.path(), "b"))?
@@ -28,7 +28,7 @@ test "moving in and out keeps the cursor on where you came from" {
 
 test "the filter narrows the list and ignores case" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "Alpha"), "x")?
         std.sys.write_text(std.path.join(t.path(), "beta"), "x")?
@@ -44,7 +44,7 @@ test "the filter narrows the list and ignores case" {
 
 test "new folder and rename leave the cursor on the result" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "z"), "x")?
         let s = State {}
@@ -65,7 +65,7 @@ test "new folder and rename leave the cursor on the result" {
 
 test "back and forward walk through the visited folders" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
         let s = State {}
@@ -81,7 +81,7 @@ test "back and forward walk through the visited folders" {
 
 test "column titles sort, folders stay first" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "z"))?
         std.sys.write_text(std.path.join(t.path(), "a"), "xxx")?

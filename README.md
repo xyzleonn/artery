@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero.svg" alt="MARROW, a file explorer written in Blood" width="100%">
+  <img src="assets/hero.svg" alt="ARTERY, a file explorer written in Blood" width="100%">
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/tour.png">
-    <img src="assets/tour.webp" alt="Marrow showing a folder, a picture preview in a second tab, the right-click menu and the list of shortcuts" width="100%">
+    <img src="assets/tour.webp" alt="Artery showing a folder, a picture preview in a second tab, the right-click menu and the list of shortcuts" width="100%">
   </picture>
 </p>
 
@@ -52,7 +52,7 @@
 ## `▸` architecture
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="Blood pkg/ui draws the window, Marrow keeps the state, system tools do the file work" width="100%">
+  <img src="assets/architecture.svg" alt="Blood pkg/ui draws the window, Artery keeps the state, system tools do the file work" width="100%">
 </p>
 
 <p align="center">
@@ -68,8 +68,8 @@
 Needs: **Blood 0.0.23**, Clang 19+, Git, a Vulkan driver, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked to `~/.local/wgpu-native`, the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development packages, the **JetBrainsMono Nerd Font** and **Anton** fonts, and `python3`, `xdg-utils`, `gio`, `udisks2`, `libarchive` (`bsdtar`) and `ffmpegthumbnailer`. The terminal button opens `foot`.
 
 ```sh
-git clone https://github.com/xyzleonn/marrow.git
-cd marrow
+git clone https://github.com/xyzleonn/artery.git
+cd artery
 ./install.sh               # program, launcher and app menu entry
 ./install.sh --default     # also make it the file manager
 ./install.sh --undefault   # give that back to what you had before
@@ -77,7 +77,7 @@ cd marrow
 
 `--default` sets the handler for folders. With [blood-dotfiles](https://github.com/xyzleonn/blood-dotfiles) it also sets `Super+E` and the start menu.
 
-The first build clones Blood v0.0.23 into `~/.cache/marrow`, because `pkg/ui` only builds on Linux from inside Blood's own repository. It applies [`patches/`](patches/) there, which adds right and middle mouse buttons and drag and drop to Blood's Wayland code.
+The first build clones Blood v0.0.23 into `~/.cache/artery`, because `pkg/ui` only builds on Linux from inside Blood's own repository. It applies [`patches/`](patches/) there, which adds right and middle mouse buttons and drag and drop to Blood's Wayland code.
 
 <p align="center">
   <img src="assets/divider.svg" width="100%" alt="" />
@@ -118,7 +118,7 @@ With the mouse: click a folder to enter it, double-click a file to open it, whee
 - No progress bar for large copies.
 - A network password cannot be typed: use SSH keys or a saved password.
 - A slow drive or network mount can freeze the window for a while.
-- Other programs' "choose a file" dialogs do not use Marrow.
+- Other programs' "choose a file" dialogs do not use Artery.
 - Developed and tried on one machine (CachyOS, Hyprland).
 
 <p align="center">

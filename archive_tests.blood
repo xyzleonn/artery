@@ -1,8 +1,8 @@
-namespace marrow
+namespace artery
 
 test "compress and extract give the same files back" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "@odd -name.txt"), "one")?
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
@@ -21,7 +21,7 @@ test "compress and extract give the same files back" {
 
 test "the location bar takes paths, and names are read from gio" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "sub"))?
         let s = State {}

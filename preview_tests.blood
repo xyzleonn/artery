@@ -1,8 +1,8 @@
-namespace marrow
+namespace artery
 
 test "text files show their first lines, other bytes do not" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a.txt"), "one\n\ttwo\n")?
         std.sys.write_text(std.path.join(t.path(), "b.bin"), "x\u{0}y")?
@@ -16,7 +16,7 @@ test "text files show their first lines, other bytes do not" {
 
 test "a picture gets a small copy that can be read" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         let pic = std.path.join(t.path(), "red 'one'.png")
         run("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=300x200", "-frames:v", "1", pic.clone()])

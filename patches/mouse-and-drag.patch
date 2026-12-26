@@ -6,10 +6,10 @@ index ded7a31..828e93b 100644
      *rank_io = rk;
  }
  
-+// ---- Marrow: drag and drop -------------------------------------------
-+// The app writes the files under a pressed row to marrow-<pid>.drag (one URI per line).
++// ---- Artery: drag and drop -------------------------------------------
++// The app writes the files under a pressed row to artery-<pid>.drag (one URI per line).
 +// Moving with the button held then starts a Wayland drag of them. A drop on the window is
-+// written to marrow-<pid>.drop ("own" or "other", then the URIs) for the app to carry out.
++// written to artery-<pid>.drop ("own" or "other", then the URIs) for the app to carry out.
 +static struct wl_data_source *bf_source;
 +static char     bf_data[65536];
 +static size_t   bf_len;
@@ -20,7 +20,7 @@ index ded7a31..828e93b 100644
 +
 +static void bf_path(char *out, size_t cap, const char *ending) {
 +    const char *dir = getenv("XDG_RUNTIME_DIR");
-+    snprintf(out, cap, "%s/marrow-%ld.%s", dir ? dir : "/tmp", (long)getpid(), ending);
++    snprintf(out, cap, "%s/artery-%ld.%s", dir ? dir : "/tmp", (long)getpid(), ending);
 +}
 +static void bf_dnd_motion(LinuxShell *s, wl_fixed_t x, wl_fixed_t y);
 +static void bf_dnd_drop(WlClipState *cs);

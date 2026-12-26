@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 @derive(std.Eq, Copy)
 pub enum Mode {
@@ -398,7 +398,7 @@ fn busy(mut s: State) -> bool {
 }
 
 fn begin(mut s: State, verb: Verb, move pairs: Vec<Pair>, names: Vec<str>, undoing: bool) needs { std.sys.Fs, std.sys.Process } {
-    let status = std.path.join(s.run_dir, "marrow-${std.perf.now_ns()}")
+    let status = std.path.join(s.run_dir, "artery-${std.perf.now_ns()}")
     s.job = start(Job { verb, pairs: move pairs, status: move status, undoing }, names, s.wait)
     if s.job.is_none() {
         s.note = "cannot start"

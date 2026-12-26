@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 /// One entry of a folder.
 pub struct Entry {

@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 fn listing_of(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let out = ""
@@ -11,7 +11,7 @@ fn listing_of(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 
 test "copy keeps both, never writes over, and names with spaces and quotes survive" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a 'x' $$y.txt"), "one")?
         let s = State { run_dir: t.path(), wait: true }
@@ -26,7 +26,7 @@ test "copy keeps both, never writes over, and names with spaces and quotes survi
 
 test "cut and paste moves marked entries into a folder" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "into"))?
         std.sys.write_text(std.path.join(t.path(), "a"), "new")?
@@ -51,7 +51,7 @@ test "cut and paste moves marked entries into a folder" {
 
 test "a folder cannot be pasted into itself" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
         let s = State { run_dir: t.path(), wait: true }
@@ -66,7 +66,7 @@ test "a folder cannot be pasted into itself" {
 
 test "a background job is picked up when it has finished" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State { run_dir: t.path() }
@@ -84,7 +84,7 @@ test "a background job is picked up when it has finished" {
 
 test "undo takes back a rename" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State {}
@@ -99,7 +99,7 @@ test "undo takes back a rename" {
 
 test "tabs keep their own folder" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
         let s = State {}

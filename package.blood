@@ -1,7 +1,7 @@
 Package {
-    name: "marrow"
+    name: "artery"
     version: "0.1.0"
-    entry: "marrow.main"
+    entry: "artery.main"
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }

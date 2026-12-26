@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 test "only drives worth showing are listed" {
     let text = "PATH=\"/dev/sda\" LABEL=\"\" SIZE=\"447G\" FSTYPE=\"\" HOTPLUG=\"0\" MOUNTPOINT=\"\"\nPATH=\"/dev/sda1\" LABEL=\"\" SIZE=\"100M\" FSTYPE=\"vfat\" HOTPLUG=\"0\" MOUNTPOINT=\"\"\nPATH=\"/dev/sda3\" LABEL=\"Windows\" SIZE=\"446G\" FSTYPE=\"ntfs\" HOTPLUG=\"0\" MOUNTPOINT=\"\"\nPATH=\"/dev/zram0\" LABEL=\"zram0\" SIZE=\"31G\" FSTYPE=\"swap\" HOTPLUG=\"0\" MOUNTPOINT=\"[SWAP]\"\nPATH=\"/dev/nvme0n1p1\" LABEL=\"\" SIZE=\"4G\" FSTYPE=\"vfat\" HOTPLUG=\"0\" MOUNTPOINT=\"/boot\"\nPATH=\"/dev/sdb1\" LABEL=\"My\\x20Stick\" SIZE=\"32G\" FSTYPE=\"exfat\" HOTPLUG=\"1\" MOUNTPOINT=\"/run/media/u/My\\x20Stick\""

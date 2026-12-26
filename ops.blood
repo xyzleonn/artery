@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 // Copy, move, trash and undo. Nothing here ever writes over an existing file.
 // The bytes are moved by `cp` and `mv` in the background, so the window stays usable.

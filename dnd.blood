@@ -1,7 +1,7 @@
-namespace marrow
+namespace artery
 
 // Drag and drop. The window's C code starts drags and receives drops (patches/); the two
-// sides talk through small files: marrow-<pid>.drag and marrow-<pid>.drop.
+// sides talk through small files: artery-<pid>.drag and artery-<pid>.drop.
 
 /// A `file://` address for a path.
 pub fn file_uri(path: str) -> str {
@@ -24,7 +24,7 @@ pub fn file_uri(path: str) -> str {
 }
 
 fn exchange(s: State, ending: str) -> str {
-    std.path.join(s.run_dir, "marrow-${s.pid}.$ending")
+    std.path.join(s.run_dir, "artery-${s.pid}.$ending")
 }
 
 /// Says what a drag that starts now would carry.

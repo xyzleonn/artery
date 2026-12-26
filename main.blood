@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 @derive(std.Eq, Copy)
 pub enum Win {
@@ -26,7 +26,7 @@ fn own_pid() -> str needs { std.sys.Process } {
 
 /// The folder for small copies; empty if it cannot be made.
 fn thumb_dir(home: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
-    let base = std.path.join(home, ".cache/marrow")
+    let base = std.path.join(home, ".cache/artery")
     let path = std.path.join(base, "thumbs")
     try {
         std.sys.Fs.make_dir_all(path)?
@@ -81,7 +81,7 @@ pub fn main() -> u8 {
             let _ = find_drives(mut state)
             while windows.next(
                 mut state,
-                |_s, mut sh| sh.window(.Main, "Marrow", 1100.0, 700.0),
+                |_s, mut sh| sh.window(.Main, "Artery", 1100.0, 700.0),
                 |_w, s, mut v| draw(s, mut v),
                 |mut s, move msg, mut cmds| on(mut s, move msg, mut cmds),
             ) {

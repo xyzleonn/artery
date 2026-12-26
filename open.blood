@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 /// What another program may hand us: a folder, a file, a `file://` address or a relative path.
 /// Returns the folder to show and the name to put the cursor on.

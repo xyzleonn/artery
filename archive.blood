@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 // Archives through `bsdtar`, and the location bar with network addresses through `gio`.
 

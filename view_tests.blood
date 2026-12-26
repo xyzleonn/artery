@@ -1,4 +1,4 @@
-namespace marrow
+namespace artery
 
 test "the cursor stays in view" {
     assert first_row(0, 100, 10) == 0
@@ -9,7 +9,7 @@ test "the cursor stays in view" {
 
 test "keys drive the window" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
         std.sys.Fs.create_dir(std.path.join(t.path(), "b"))?
@@ -38,7 +38,7 @@ test "keys drive the window" {
 
 test "shortcuts open a field that takes the typing" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         let s = State {}
         enter(mut s, t.path(), "")
@@ -66,7 +66,7 @@ test "shortcuts open a field that takes the typing" {
 
 test "copy and paste work from the keyboard" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State { run_dir: t.path(), wait: true }
@@ -87,7 +87,7 @@ test "copy and paste work from the keyboard" {
 
 test "right-click opens a menu and a choice closes it" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State {}
@@ -112,7 +112,7 @@ test "right-click opens a menu and a choice closes it" {
 
 test "the buttons and rows answer to the mouse" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("marrow")?
+        let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "inner"))?
         let s = State {}
