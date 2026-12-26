@@ -93,6 +93,14 @@ pub fn main() -> u8 {
                         windows.invalidate(.Main)
                     }
                 }
+                let window = windows.window_handle(.Main)
+                if window != 0 && state.logo.is_none() {
+                    // Twice the size it is shown at, for sharp edges on dense screens.
+                    let pixels = logo_pixels(60)
+                    let id = ui.WindowHost.image(window, 0, pixels.view_of(), 60, 60)
+                    state.logo = .Some(Picture { id: ui.ImageId { raw: id.to_u32() }, w: 60.0, h: 60.0 })
+                    windows.invalidate(.Main)
+                }
                 if take_drop(mut state) {
                     windows.invalidate(.Main)
                 }

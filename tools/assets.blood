@@ -4,43 +4,66 @@ namespace assets
 
 const MONO: str = "font-family=\"ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace\""
 
-/// The icon: a folder, its artery and three files. view.blood draws the same rows.
-fn logo() -> Vec<str> {
-    [
-        ".rrrrrrrr...............",
-        "rrrrrrrrrr..............",
-        "rrrrrrrrrr..............",
-        "rrrrrrrrrrrrrrrrrrrrrrrr",
-        "rrrrrrrrroooosrrrrrrrrrr",
-        "rroooosrroooossroooosrrr",
-        "rroooossrooooooroooossrr",
-        "rroooooorossssoroooooorr",
-        "rrossssoroooooorossssorr",
-        "rroooooorooooooroooooorr",
-        "rroooooorrroorrroooooorr",
-        "rrrroooorrroorrroooorrrr",
-        "rrrrroooorroorroooorrrrr",
-        "rrrrrrroooroorooorrrrrrr",
-        "rrrrrrrroooooooorrrrrrrr",
-        "rrrrrrrrroooooorrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "dddddddddddooddddddddddd",
-    ]
+/// The same strokes as logo.blood. Each stroke is a cubic curve on a 512 square (four points), then its radius at both ends.
+fn strokes() -> Vec<Vec<u64>> {
+    let trunk: Vec<u64> = [250, 474, 268, 404, 232, 352, 250, 292, 36, 27]
+    let left: Vec<u64> = [250, 312, 236, 232, 132, 240, 108, 104, 25, 11]
+    let middle: Vec<u64> = [250, 296, 276, 226, 226, 150, 266, 54, 23, 10]
+    let right: Vec<u64> = [250, 346, 292, 268, 400, 272, 412, 136, 22, 10]
+    let twig_left: Vec<u64> = [168, 224, 140, 222, 108, 240, 68, 214, 11, 5]
+    let twig_right: Vec<u64> = [368, 262, 398, 270, 432, 262, 452, 232, 10, 5]
+    let twig_up: Vec<u64> = [254, 160, 278, 134, 310, 136, 328, 92, 10, 5]
+    [trunk, left, middle, right, twig_left, twig_right, twig_up]
 }
 
-/// The six letters of the name, five by seven cells each.
-fn letters() -> Vec<Vec<str>> {
-    let a: Vec<str> = [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]
-    let r: Vec<str> = ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]
-    let t: Vec<str> = ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."]
-    let e: Vec<str> = ["#####", "#....", "#....", "####.", "#....", "#....", "#####"]
-    let r2: Vec<str> = ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]
-    let y: Vec<str> = ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."]
-    [a, r, t, e, r2, y]
+fn curve(s: Vec<u64>, k: u64, t: f32) -> f32 {
+    let u = 1.0 - t
+    u * u * u * s[k].to_f32() + 3.0 * u * u * t * s[2 + k].to_f32() + 3.0 * u * t * t * s[4 + k].to_f32() + t * t * t * s[6 + k].to_f32()
+}
+
+fn at(s: Vec<u64>, k: u64, t: f32) -> u64 {
+    std.f32.round(curve(s, k, t)).to_u64()
+}
+
+/// The artery as SVG discs on its 512 square: shadow, vessel, light.
+fn artery() -> str {
+    let out = ""
+    let all = strokes()
+    for layer in 1u64..4u64 {
+        out.push(if layer == 1 { "<g fill=\"#7a0f20\">" } else if layer == 2 { "<g fill=\"#dc1f3a\">" } else { "<g fill=\"#ff5468\">" })
+        for n in 0..all.len() {
+            if layer == 3 && !(n == 0 || n == 1 || n == 3) { continue }
+            for step in 0..61u64 {
+                let along = step.to_f32() / 60.0
+                if layer == 3 && (along < 0.05 || (n != 0 && along > 0.55)) { continue }
+                let r = all[n][8].to_f32() + (all[n][9].to_f32() - all[n][8].to_f32()) * along
+                let x = curve(all[n], 0, along)
+                let shift: f32 = if layer == 1 { 9.0 } else if layer == 3 { 0.0 - r * 0.45 } else { 0.0 }
+                let width: f32 = if layer == 3 { r * 0.17 } else { r }
+                out.push("<circle cx=\"${std.f32.round(x + shift).to_u64()}\" cy=\"${at(all[n], 1, along)}\" r=\"${std.f32.round(width).to_u64()}\"/>")
+            }
+        }
+        out.push("</g>")
+    }
+    out
+}
+
+/// The name in round strokes, so that it looks the same everywhere.
+fn word(x: u64, y: u64, color: str) -> str {
+    let letters: Vec<str> = [
+        "M0 92L30 0L60 92M12 62H48",
+        "M0 92V0H34C68 0 68 48 34 48H0M30 48L60 92",
+        "M0 0H60M30 0V92",
+        "M54 0H0V92H54M0 46H44",
+        "M0 92V0H34C68 0 68 48 34 48H0M30 48L60 92",
+        "M0 0L30 46L60 0M30 46V92",
+    ]
+    let out = "<g fill=\"none\" stroke=\"$color\" stroke-width=\"15\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    for i in 0..letters.len() {
+        out.push("<path transform=\"translate(${x + i * 86} $y)\" d=\"${letters[i]}\"/>")
+    }
+    out.push("</g>")
+    out
 }
 
 fn rect(x: u64, y: u64, w: u64, h: u64, fill: str) -> str {
@@ -51,41 +74,12 @@ fn text(x: u64, y: u64, size: u64, fill: str, body: str) -> str {
     "<text x=\"$x\" y=\"$y\" $MONO font-size=\"$size\" fill=\"$fill\">$body</text>"
 }
 
-fn pixels(rows: Vec<str>, x: u64, y: u64, cell: u64) -> str {
-    let out = ""
-    for row in 0..rows.len() {
-        for col in 0..rows[row].len() {
-            let c = rows[row].byte(col)
-            let fill = if c == 'o' { "#f2f0eb" } else if c == 's' { "#9e9a94" } else if c == 'r' { "#dc1f3a" } else if c == 'h' { "#ff4057" } else if c == 'd' { "#8f1226" } else { "" }
-            if !fill.is_empty() {
-                out.push(rect(x + col * cell, y + row * cell, cell, cell, fill))
-            }
-        }
-    }
-    out
-}
-
-fn word(x: u64, y: u64, cell: u64, fill: str) -> str {
-    let out = ""
-    let all = letters()
-    for i in 0..all.len() {
-        for row in 0..all[i].len() {
-            for col in 0..all[i][row].len() {
-                if all[i][row].byte(col) == '#' {
-                    out.push(rect(x + (i * 6 + col) * cell, y + row * cell, cell, cell, fill))
-                }
-            }
-        }
-    }
-    out
-}
-
 fn open(w: u64, h: u64, label: str, css: str) -> str {
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" width=\"$w\" height=\"$h\" role=\"img\" aria-label=\"$label\">\n<style>$css @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .move, .beat { opacity: 0; } }</style>\n${rect(0, 0, w, h, "#0a0a0a")}\n"
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" width=\"$w\" height=\"$h\" role=\"img\" aria-label=\"$label\">\n<style>$css @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .move { opacity: 0; } }</style>\n${rect(0, 0, w, h, "#0a0a0a")}\n"
 }
 
 fn hero() -> str {
-    let css = "@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } } @keyframes left { 0% { transform: translate(0, 0); opacity: 0; } 10% { opacity: 1; } 40% { transform: translate(0, -35px); } 90% { opacity: 1; } 100% { transform: translate(-49px, -70px); opacity: 0; } } @keyframes mid { 0% { transform: translate(0, 0); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { transform: translate(0, -77px); opacity: 0; } } @keyframes right { 0% { transform: translate(0, 0); opacity: 0; } 10% { opacity: 1; } 40% { transform: translate(0, -35px); } 90% { opacity: 1; } 100% { transform: translate(49px, -70px); opacity: 0; } } @keyframes spin { to { transform: rotate(360deg); } } @keyframes sweep { 0% { transform: translateY(-20px); } 100% { transform: translateY(300px); } } @keyframes blink { 50% { opacity: 0.2; } } .bob { animation: bob 4s ease-in-out infinite; } .beat { opacity: 0; animation-duration: 1.8s; animation-timing-function: linear; animation-iteration-count: infinite; } .l { animation-name: left; } .m { animation-name: mid; } .n { animation-name: right; } .ring { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; } .sweep { animation: sweep 7s linear infinite; } .blink { animation: blink 1.6s steps(1, end) infinite; }"
+    let css = "@keyframes bob { 50% { transform: translateY(-9px); } } @keyframes sweep { 0% { transform: translateY(-20px); } 100% { transform: translateY(300px); } } @keyframes blink { 50% { opacity: 0.2; } } .bob { animation: bob 4s ease-in-out infinite; } .sweep { animation: sweep 7s linear infinite; } .blink { animation: blink 1.6s steps(1, end) infinite; }"
     let out = open(960, 280, "ARTERY, a file explorer written in Blood", css)
     out.push("<defs><pattern id=\"d\" width=\"4\" height=\"4\" patternUnits=\"userSpaceOnUse\"><rect width=\"1\" height=\"1\" fill=\"#f2f0eb\" opacity=\"0.06\"/><rect x=\"2\" y=\"2\" width=\"1\" height=\"1\" fill=\"#dc1f3a\" opacity=\"0.09\"/></pattern></defs>")
     out.push("<rect x=\"0.5\" y=\"0.5\" width=\"959\" height=\"279\" fill=\"url(#d)\" stroke=\"#2a2826\"/>")
@@ -99,17 +93,14 @@ fn hero() -> str {
     out.push(text(266, 30, 11, "#6f6b66", "DRIVES"))
     out.push("<text x=\"928\" y=\"30\" $MONO font-size=\"11\" fill=\"#6f6b66\" text-anchor=\"end\">DRAWN IN BLOOD 0.0.23</text>")
     out.push("<line x1=\"0\" y1=\"42\" x2=\"960\" y2=\"42\" stroke=\"#2a2826\"/>")
-    out.push("<circle class=\"ring\" cx=\"188\" cy=\"161\" r=\"108\" fill=\"none\" stroke=\"#3f3b37\" stroke-dasharray=\"4 7\"/>")
-    out.push("<g class=\"bob\" shape-rendering=\"crispEdges\">${pixels(logo(), 104, 84, 7)}")
-    // Beats of blood running up the artery into the three files.
-    for i in 0..3u64 {
-        let late = i * 6
-        for way in ["l", "m", "n"] {
-            out.push("<rect class=\"beat $way\" style=\"animation-delay: ${late / 10}.${late % 10}s\" x=\"183\" y=\"224\" width=\"10\" height=\"10\" fill=\"#dc1f3a\"/>")
-        }
+    out.push("<g transform=\"translate(72 48) scale(0.44)\"><g class=\"bob\">${artery()}")
+    // Beats of blood running from the foot into the three main branches.
+    let ways: Vec<str> = ["C236 232 132 240 108 104", "C276 226 226 150 266 54", "C292 268 400 272 412 136"]
+    for i in 0..ways.len() {
+        out.push("<circle class=\"move\" r=\"9\" fill=\"#ffd5da\" opacity=\"0\"><set attributeName=\"opacity\" to=\"1\" begin=\"${i * 8 / 10}.${i * 8 % 10}s\"/><animateMotion dur=\"2.4s\" begin=\"${i * 8 / 10}.${i * 8 % 10}s\" repeatCount=\"indefinite\" path=\"M250 474C268 404 232 352 250 300${ways[i]}\"/></circle>")
     }
-    out.push("</g>")
-    out.push("<g shape-rendering=\"crispEdges\">${word(400, 92, 13, "#4a1520")}${word(394, 86, 13, "#f2f0eb")}</g>")
+    out.push("</g></g>")
+    out.push("${word(400, 84, "#4a1520")}${word(394, 78, "#f2f0eb")}")
     out.push("<text class=\"blink\" x=\"394\" y=\"214\" $MONO font-size=\"15\" fill=\"#dc1f3a\">\u{25b8}</text>")
     out.push(text(414, 214, 15, "#d8d5cf", "a file explorer, written in Blood"))
     out.push(text(394, 242, 12, "#6f6b66", "tabs \u{b7} preview \u{b7} trash and undo \u{b7} drag and drop"))
@@ -188,7 +179,7 @@ fn languages() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
 }
 
 fn icon() -> str {
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\" shape-rendering=\"crispEdges\">\n${rect(0, 0, 32, 32, "#0e0d0c")}${rect(0, 0, 32, 2, "#dc1f3a")}${pixels(logo(), 4, 5, 1)}\n</svg>\n"
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">\n<rect width=\"512\" height=\"512\" rx=\"96\" fill=\"#0e0d0c\"/>${artery()}\n</svg>\n"
 }
 
 fn main() -> u8 {

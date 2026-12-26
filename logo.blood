@@ -1,0 +1,90 @@
+namespace artery
+
+// The icon: one artery forking upward, drawn from curves. tools/assets.blood draws the same
+// strokes as SVG.
+
+/// Each stroke is a cubic curve on a 512 square (four points), then its radius at both ends.
+fn strokes() -> Vec<Vec<u64>> {
+    let trunk: Vec<u64> = [250, 474, 268, 404, 232, 352, 250, 292, 36, 27]
+    let left: Vec<u64> = [250, 312, 236, 232, 132, 240, 108, 104, 25, 11]
+    let middle: Vec<u64> = [250, 296, 276, 226, 226, 150, 266, 54, 23, 10]
+    let right: Vec<u64> = [250, 346, 292, 268, 400, 272, 412, 136, 22, 10]
+    let twig_left: Vec<u64> = [168, 224, 140, 222, 108, 240, 68, 214, 11, 5]
+    let twig_right: Vec<u64> = [368, 262, 398, 270, 432, 262, 452, 232, 10, 5]
+    let twig_up: Vec<u64> = [254, 160, 278, 134, 310, 136, 328, 92, 10, 5]
+    [trunk, left, middle, right, twig_left, twig_right, twig_up]
+}
+
+fn curve(s: Vec<u64>, k: u64, t: f32) -> f32 {
+    let u = 1.0 - t
+    u * u * u * s[k].to_f32() + 3.0 * u * u * t * s[2 + k].to_f32() + 3.0 * u * t * t * s[4 + k].to_f32() + t * t * t * s[6 + k].to_f32()
+}
+
+/// Paints a disc of colour number `ink` into the square mask.
+fn disc(mut mask: Vec<u8>, side: u64, x: f32, y: f32, r: f32, ink: u8) {
+    let x0 = std.num.max(0.0, x - r).to_u64()
+    let y0 = std.num.max(0.0, y - r).to_u64()
+    let x1 = std.num.min((x + r).to_u64() + 1, side)
+    let y1 = std.num.min((y + r).to_u64() + 1, side)
+    for j in y0..y1 {
+        for i in x0..x1 {
+            let dx = i.to_f32() + 0.5 - x
+            let dy = j.to_f32() + 0.5 - y
+            if dx * dx + dy * dy <= r * r { mask[j * side + i] = ink }
+        }
+    }
+}
+
+/// The icon as `size` by `size` RGBA pixels on a clear ground.
+pub fn logo_pixels(size: u64) -> Vec<u8> {
+    let fine: u64 = 3
+    let side = size * fine
+    let scale = side.to_f32() / 512.0
+    let mask: Vec<u8> = []
+    for _ in 0..side * side { mask.push(0u8) }
+    let all = strokes()
+    // Shadow, then the vessel, then the light along its left side.
+    for layer in 1u8..4u8 {
+        for n in 0..all.len() {
+            if layer == 3u8 && !(n == 0 || n == 1 || n == 3) { continue }
+            for step in 0..91u64 {
+                let along = step.to_f32() / 90.0
+                if layer == 3u8 && (along < 0.05 || (n != 0 && along > 0.55)) { continue }
+                let r = all[n][8].to_f32() + (all[n][9].to_f32() - all[n][8].to_f32()) * along
+                let x = curve(all[n], 0, along)
+                let y = curve(all[n], 1, along)
+                let shift: f32 = if layer == 1u8 { 9.0 } else if layer == 3u8 { 0.0 - r * 0.45 } else { 0.0 }
+                let width: f32 = if layer == 3u8 { r * 0.17 } else { r }
+                disc(mut mask, side, (x + shift) * scale, y * scale, width * scale, layer)
+            }
+        }
+    }
+    let colors: Vec<(u64, u64, u64)> = [(122, 15, 32), (220, 31, 58), (255, 84, 104)]
+    let out: Vec<u8> = []
+    for j in 0..size {
+        for i in 0..size {
+            let red: u64 = 0
+            let green: u64 = 0
+            let blue: u64 = 0
+            let hit: u64 = 0
+            for b in 0..fine {
+                for a in 0..fine {
+                    let ink = mask[(j * fine + b) * side + i * fine + a]
+                    if ink != 0u8 {
+                        let (r, g, bl) = colors[ink.to_u64() - 1]
+                        red += r
+                        green += g
+                        blue += bl
+                        hit += 1
+                    }
+                }
+            }
+            let n = std.num.max(hit, 1)
+            out.push((red / n).to_u8())
+            out.push((green / n).to_u8())
+            out.push((blue / n).to_u8())
+            out.push((hit * 255 / (fine * fine)).to_u8())
+        }
+    }
+    out
+}

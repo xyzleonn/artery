@@ -49,6 +49,8 @@ pub struct State {
     pub future: Vec<str> = [],
     /// The list of shortcuts is showing.
     pub help: bool = false,
+    /// The icon on the graphics card, for the top bar.
+    pub logo: Option<Picture> = Option.None,
     /// What is inside the folder under the cursor.
     pub preview: Vec<Entry> = [],
     /// Size and date of what is under the cursor.

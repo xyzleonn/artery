@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/blood-0.0.23-dc1f3a?style=flat-square&labelColor=131211" alt="Blood 0.0.23">
   <img src="https://img.shields.io/badge/window-pkg%2Fui_%2B_wgpu-f2f0eb?style=flat-square&labelColor=131211" alt="pkg/ui and wgpu">
-  <img src="https://img.shields.io/badge/tests-28%2F28_passing-84e6ae?style=flat-square&labelColor=131211" alt="28 of 28 tests passing">
+  <img src="https://img.shields.io/badge/tests-29%2F29_passing-84e6ae?style=flat-square&labelColor=131211" alt="29 of 29 tests passing">
   <img src="https://img.shields.io/badge/lint-0_findings-dc1f3a?style=flat-square&labelColor=131211" alt="0 lint findings">
   <img src="https://img.shields.io/badge/platform-linux_wayland-a2a2a2?style=flat-square&labelColor=131211" alt="Linux, Wayland">
   <img src="https://img.shields.io/badge/license-MIT-9e9a94?style=flat-square&labelColor=131211" alt="MIT">

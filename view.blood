@@ -273,59 +273,15 @@ fn places(mut v: ui.View<Msg>, s: State, look: Look) {
     }
 }
 
-/// The app's icon, one point per pixel: a folder, its artery and three files; the same drawing as in tools/assets.blood.
-fn logo(mut v: ui.View<Msg>) {
-    let rows: Vec<str> = [
-        ".rrrrrrrr...............",
-        "rrrrrrrrrr..............",
-        "rrrrrrrrrr..............",
-        "rrrrrrrrrrrrrrrrrrrrrrrr",
-        "rrrrrrrrroooosrrrrrrrrrr",
-        "rroooosrroooossroooosrrr",
-        "rroooossrooooooroooossrr",
-        "rroooooorossssoroooooorr",
-        "rrossssoroooooorossssorr",
-        "rroooooorooooooroooooorr",
-        "rroooooorrroorrroooooorr",
-        "rrrroooorrroorrroooorrrr",
-        "rrrrroooorroorroooorrrrr",
-        "rrrrrrroooroorooorrrrrrr",
-        "rrrrrrrroooooooorrrrrrrr",
-        "rrrrrrrrroooooorrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "rrrrrrrrrrroorrrrrrrrrrr",
-        "dddddddddddooddddddddddd",
-    ]
-    let white = v.style(ui.Style { bg: .Some(ink(PAPER)) })
-    let shade = v.style(ui.Style { bg: .Some(ink(MUTED)) })
-    let red = v.style(ui.Style { bg: .Some(ink(RED)) })
-    let hot = v.style(ui.Style { bg: .Some(ink(0xff4057)) })
-    let deep = v.style(ui.Style { bg: .Some(ink(0x8f1226)) })
-    v.col("logo", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
-        for r in 0..rows.len() {
-            v.row_ix(r, ui.Box { h: .Fixed { pt: 1.0 } }) { mut v =>
-                let at: u64 = 0
-                while at < rows[r].len() {
-                    let c = rows[r].byte(at)
-                    let end = at
-                    while end < rows[r].len() && rows[r].byte(end) == c { end += 1 }
-                    let style = if c == 'o' { white } else if c == 's' { shade } else if c == 'r' { red } else if c == 'h' { hot } else if c == 'd' { deep } else { ui.StyleId.none() }
-                    v.row_ix(at, ui.Box { w: .Fixed { pt: (end - at).to_f32() }, h: .Fixed { pt: 1.0 }, style }) { mut v => v.text("t", "", style) }
-                    at = end
-                }
-            }
-        }
-    }
-}
-
 /// The top bar: name, back and forward, and the path or a text field.
 fn top(mut v: ui.View<Msg>, s: State, look: Look, wide: f32) {
     v.row("bar", ui.Box { h: .Fixed { pt: 50.0 }, gap: 6.0, align: .Center, pad: sides(12.0, 12.0), style: look.panel }) { mut v =>
-        v.row("brand", ui.Box { w: .Fixed { pt: if wide >= 640.0 { 182.0 } else { 24.0 } }, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: look.plain }) { mut v =>
-            logo(mut v)
+        v.row("brand", ui.Box { w: .Fixed { pt: if wide >= 640.0 { 182.0 } else { 30.0 } }, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: look.plain }) { mut v =>
+            v.row("logo", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                if s.logo is .Some(p) {
+                    v.image("pic", ui.Size { w: 30.0, h: 30.0 }, p.id)
+                }
+            }
             if wide >= 640.0 {
                 v.text("name", "ARTERY", look.brand)
             }
