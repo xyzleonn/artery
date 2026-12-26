@@ -1,0 +1,142 @@
+namespace marrow
+
+test "the cursor stays in view" {
+    assert first_row(0, 100, 10) == 0
+    assert first_row(50, 100, 10) == 45
+    assert first_row(99, 100, 10) == 90
+    assert first_row(3, 4, 10) == 0
+}
+
+test "keys drive the window" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
+        std.sys.Fs.create_dir(std.path.join(t.path(), "b"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Down }, draw) { mut s, move m, move c =>
+            update(mut s, move m)
+            c
+        }
+        assert s.sel == 1
+        w.input_with(mut s, .Key { key: .Enter }, draw) { mut s, move m, move c =>
+            update(mut s, move m)
+            c
+        }
+        assert leaf(s.dir) == "b"
+        w.input_with(mut s, .Key { key: .Backspace }, draw) { mut s, move m, move c =>
+            update(mut s, move m)
+            c
+        }
+        assert s.dir == t.path() && s.sel == 1
+    }
+}
+
+test "shortcuts open a field that takes the typing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        let s = State {}
+        enter(mut s, t.path(), "")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true, shift: true } }, draw) { mut s, move m, move c =>
+            on(mut s, move m, mut c)
+            c
+        }
+        assert s.mode == .NewFolder
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Commit { text: "made" }, draw) { mut s, move m, move c =>
+            on(mut s, move m, mut c)
+            c
+        }
+        assert s.input == "made"
+        w.input_with(mut s, .Key { key: .Enter }, draw) { mut s, move m, move c =>
+            on(mut s, move m, mut c)
+            c
+        }
+        assert s.mode == .Browse && s.entries.len() == 1 && s.entries[0].name == "made"
+    }
+}
+
+test "copy and paste work from the keyboard" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        let s = State { run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        let chords: Vec<u32> = ['c', 'v']
+        for key in chords {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch: key }, mods: ui.Mods { cmd: true } }, draw) { mut s, move m, move c =>
+                update(mut s, move m)
+                c
+            }
+        }
+        assert s.entries.len() == 2
+    }
+}
+
+test "right-click opens a menu and a choice closes it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .Context(0, 100.0, 100.0))
+        assert s.menu.is_some() && menu_items(s).len() == 9
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        // The second entry of the menu is "copy".
+        w.input_with(mut s, .Down { x: 130.0, y: 142.0 }, draw) { mut s, move m, move c =>
+            update(mut s, move m)
+            c
+        }
+        w.input_with(mut s, .Up { x: 130.0, y: 142.0 }, draw) { mut s, move m, move c =>
+            update(mut s, move m)
+            c
+        }
+        assert s.menu.is_none() && s.clip.len() == 1
+    }
+}
+
+test "the buttons and rows answer to the mouse" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "inner"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        // The first row of the table is the folder, then "back" in the top bar, then "New folder".
+        let spots: Vec<(f32, f32)> = [(450.0, 171.0), (216.0, 27.0), (225.0, 75.0)]
+        let seen: Vec<str> = []
+        for (x, y) in spots {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Down { x, y }, draw) { mut s, move m, move c =>
+                update(mut s, move m)
+                c
+            }
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Up { x, y }, draw) { mut s, move m, move c =>
+                update(mut s, move m)
+                c
+            }
+            seen.push(leaf(s.dir))
+        }
+        assert seen[0] == "inner"
+        assert s.dir == t.path()
+        assert s.mode == .NewFolder
+    }
+}

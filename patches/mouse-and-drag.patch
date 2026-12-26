@@ -1,0 +1,221 @@
+diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+index ded7a31..828e93b 100644
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -196,7 +196,27 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
+     *rank_io = rk;
+ }
+ 
++// ---- Marrow: drag and drop -------------------------------------------
++// The app writes the files under a pressed row to marrow-<pid>.drag (one URI per line).
++// Moving with the button held then starts a Wayland drag of them. A drop on the window is
++// written to marrow-<pid>.drop ("own" or "other", then the URIs) for the app to carry out.
++static struct wl_data_source *bf_source;
++static char     bf_data[65536];
++static size_t   bf_len;
++static bool     bf_armed;
++static double   bf_from_x, bf_from_y, bf_at_x, bf_at_y;
++static uint32_t bf_serial, bf_action;
++static struct wl_data_offer *bf_files;   // the last offer that carries files
++
++static void bf_path(char *out, size_t cap, const char *ending) {
++    const char *dir = getenv("XDG_RUNTIME_DIR");
++    snprintf(out, cap, "%s/marrow-%ld.%s", dir ? dir : "/tmp", (long)getpid(), ending);
++}
++static void bf_dnd_motion(LinuxShell *s, wl_fixed_t x, wl_fixed_t y);
++static void bf_dnd_drop(WlClipState *cs);
++
+ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *mime) {
++    if (mime && strcmp(mime, "text/uri-list") == 0) bf_files = offer;
+     WlClipState *cs = (WlClipState *)d;
+     if (!cs || !offer || !mime) return;
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+@@ -210,7 +230,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
+     }
+ }
+ static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+-static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
++static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; bf_action = a; }
+ static const struct wl_data_offer_listener wl_clip_offer_l = {
+     .offer = wl_clip_offer_ev,
+     .source_actions = wl_clip_offer_src_actions,
+@@ -249,14 +269,19 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
+ }
+ 
+ static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
+-    (void)dev; (void)sf; (void)x; (void)y;
++    (void)dev; (void)sf;
++    bf_action = 0u;
+     WlClipState *cs = (WlClipState *)d;
+     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
+     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
+     cs->dnd_offer = id;
+     if (id) {
+         (void)wl_clip_take_pending(cs, id, NULL, NULL);
+-        wl_data_offer_accept(id, ser, NULL);
++        wl_data_offer_accept(id, ser, id == bf_files ? "text/uri-list" : NULL);
++        if (cs->mgr_ver >= 3u && id == bf_files) {
++            wl_data_offer_set_actions(id, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++        }
++        if (cs->owner) bf_dnd_motion((LinuxShell *)cs->owner, x, y);
+     }
+ }
+ 
+@@ -269,9 +294,14 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+     }
+ }
+ static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
+-    (void)d; (void)dev; (void)tm; (void)x; (void)y;
++    (void)dev; (void)tm;
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->owner) bf_dnd_motion((LinuxShell *)cs->owner, x, y);
++}
++static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
++    (void)dev;
++    if (d) bf_dnd_drop((WlClipState *)d);
+ }
+-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+ 
+ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
+     (void)dev;
+@@ -533,12 +563,117 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+     return 1uLL;
+ }
+ 
++static void bf_source_done(struct wl_data_source *src) {
++    if (src == bf_source) bf_source = NULL;
++    wl_data_source_destroy(src);
++}
++static void bf_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
++static void bf_ds_send(void *d, struct wl_data_source *src, const char *mime, int32_t fd) {
++    (void)d; (void)src; (void)mime;
++    wl_clip_write_fd(fd, (const uint8_t *)bf_data, bf_len);
++    if (fd >= 0) close(fd);
++}
++static void bf_ds_cancelled(void *d, struct wl_data_source *src) { (void)d; bf_source_done(src); }
++static void bf_ds_drop(void *d, struct wl_data_source *src) { (void)d; (void)src; }
++static void bf_ds_finished(void *d, struct wl_data_source *src) { (void)d; bf_source_done(src); }
++static void bf_ds_action(void *d, struct wl_data_source *src, uint32_t a) { (void)d; (void)src; (void)a; }
++static const struct wl_data_source_listener bf_ds_l = {
++    .target = bf_ds_target, .send = bf_ds_send, .cancelled = bf_ds_cancelled,
++    .dnd_drop_performed = bf_ds_drop, .dnd_finished = bf_ds_finished, .action = bf_ds_action,
++};
++
++// The button went down: forget what the last press was on.
++static void bf_press(LinuxShell *s, uint32_t serial) {
++    char path[PATH_MAX];
++    bf_path(path, sizeof(path), "drag");
++    unlink(path);
++    bf_armed = true;
++    bf_serial = serial;
++    bf_from_x = s->ptr_x;
++    bf_from_y = s->ptr_y;
++}
++
++// True once a drag has started; the compositor then owns the pointer.
++static bool bf_maybe_drag(LinuxShell *s) {
++    if (!bf_armed || !s->ptr_down) return false;
++    double dx = s->ptr_x - bf_from_x, dy = s->ptr_y - bf_from_y;
++    if (dx * dx + dy * dy < 64.0) return false;
++    WlClipState *cs = wl_clip_find(s);
++    if (!cs || !cs->mgr || !cs->dev) return false;
++    char path[PATH_MAX];
++    bf_path(path, sizeof(path), "drag");
++    FILE *f = fopen(path, "rb");
++    if (!f) return false;   // not pressed on a file (or the app has not answered yet)
++    bf_len = fread(bf_data, 1u, sizeof(bf_data), f);
++    fclose(f);
++    bf_armed = false;
++    if (bf_len == 0u) return false;
++    if (bf_source) wl_data_source_destroy(bf_source);
++    bf_source = wl_data_device_manager_create_data_source(cs->mgr);
++    if (!bf_source) return false;
++    wl_data_source_add_listener(bf_source, &bf_ds_l, NULL);
++    wl_data_source_offer(bf_source, "text/uri-list");
++    if (cs->mgr_ver >= 3u) wl_data_source_set_actions(bf_source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++    wl_data_device_start_drag(cs->dev, bf_source, s->wl_surf, NULL, bf_serial);
++    // Let go outside the window, so nothing is clicked and nothing stays held.
++    s->ptr_down = false;
++    push_point(s, EV_UP, 0u, -1.0, -1.0);
++    return true;
++}
++
++static void bf_dnd_motion(LinuxShell *s, wl_fixed_t x, wl_fixed_t y) {
++    double us = (double)ui_scale_of(s);
++    bf_at_x = wl_fixed_to_double(x) / us;
++    bf_at_y = wl_fixed_to_double(y) / us;
++    push_point(s, EV_MOVE, 0u, bf_at_x, bf_at_y);
++}
++
++static void bf_dnd_drop(WlClipState *cs) {
++    if (!cs->dnd_offer || !cs->owner || cs->dnd_offer != bf_files) return;
++    bool own = bf_source != NULL;
++    static char got[65536];
++    size_t n = 0u;
++    if (own) {
++        // Reading our own offer would wait for ourselves, so take the data directly.
++        n = bf_len;
++        memcpy(got, bf_data, n);
++    } else {
++        int fds[2];
++        if (pipe(fds) == 0) {
++            wl_data_offer_receive(cs->dnd_offer, "text/uri-list", fds[1]);
++            close(fds[1]);
++            wl_display_flush(((LinuxShell *)cs->owner)->wl_dpy);
++            struct pollfd pf = { .fd = fds[0], .events = POLLIN };
++            while (n < sizeof(got) && poll(&pf, 1, 500) > 0) {
++                ssize_t r = read(fds[0], got + n, sizeof(got) - n);
++                if (r <= 0) break;
++                n += (size_t)r;
++            }
++            close(fds[0]);
++        }
++    }
++    if (cs->mgr_ver >= 3u && bf_action != 0u) wl_data_offer_finish(cs->dnd_offer);
++    wl_data_offer_destroy(cs->dnd_offer);
++    cs->dnd_offer = NULL;
++    bf_files = NULL;
++    char path[PATH_MAX], part[PATH_MAX];
++    bf_path(path, sizeof(path), "drop");
++    bf_path(part, sizeof(part), "drop.part");
++    FILE *f = fopen(part, "wb");
++    if (!f) return;
++    fputs(own ? "own\n" : "other\n", f);
++    fwrite(got, 1u, n, f);
++    if (fclose(f) == 0) (void)rename(part, path);
++    push_point((LinuxShell *)cs->owner, EV_MOVE, 0u, bf_at_x, bf_at_y);
++}
++
+ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
+     (void)p;
+     LinuxShell *s = d;
+     if (!sf || sf != s->wl_surf || !ui_shell_core_is_visible(&s->core)) return;
+     s->ptr_serial = ser;
+     s->ptr_inside = true;
++    wl_clip_ensure_device(s);   // drops from other programs need it before any click
+     (void)apply_cursor(s, s->cur_kind);
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+@@ -566,6 +701,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    if (bf_maybe_drag(s)) return;
+     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+ // A press and a release carry the point they happened at, so the host can tell a click from a drag.
+@@ -575,7 +711,14 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
++        if (s->ptr_down) bf_press(s, ser);
++        else bf_armed = false;
+         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    } else if (button == 0x111u || button == 0x112u) {
++        // Right and middle: bits 16..17 of the modifiers name the button (BUTTON_SHIFT).
++        uint32_t which = button == 0x111u ? 1u : 2u;
++        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP,
++                   xkb_mods(s->xkb_st) | (which << 16), s->ptr_x, s->ptr_y);
+     }
+ }
+ // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.

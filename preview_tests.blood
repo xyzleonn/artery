@@ -1,0 +1,39 @@
+namespace marrow
+
+test "text files show their first lines, other bytes do not" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a.txt"), "one\n\ttwo\n")?
+        std.sys.write_text(std.path.join(t.path(), "b.bin"), "x\u{0}y")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        assert s.text.len() == 2 && s.text[1] == "    two"
+        update(mut s, .Step(1))
+        assert s.text.is_empty()
+    }
+}
+
+test "a picture gets a small copy that can be read" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        let pic = std.path.join(t.path(), "red 'one'.png")
+        run("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=300x200", "-frames:v", "1", pic.clone()])
+        std.sys.write_text(std.path.join(t.path(), "broken.jpg"), "not a picture")?
+        let cache = std.path.join(t.path(), ".cache")
+        std.sys.Fs.create_dir(cache)?
+        let s = State { cache: cache.clone(), run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "red 'one'.png")
+        plan(mut s)
+        assert s.wanted.len() == 3
+        start_thumbs(mut s)
+        start_thumbs(mut s)
+        assert s.making.is_empty()
+        assert s.failed.len() == 1
+        let first = s.wanted[0].file.clone()
+        let .Some(img) = read_thumb(first) else { assert false; return }
+        assert img.w == 512 || img.w == 300
+        assert img.pixels.len() == img.w.to_u64() * img.h.to_u64() * 4
+    }
+}

@@ -1,0 +1,153 @@
+namespace marrow
+
+// Copy, move, trash and undo. Nothing here ever writes over an existing file.
+// The bytes are moved by `cp` and `mv` in the background, so the window stays usable.
+
+@derive(std.Copy, std.Eq)
+pub enum Verb {
+    Copy
+    Move
+    Extract
+    Zip
+}
+
+pub struct Pair {
+    pub from: str,
+    pub to: str,
+}
+
+/// A copy or move that is running.
+pub struct Job {
+    pub verb: Verb,
+    pub pairs: Vec<Pair>,
+    /// Appears when the job has finished; lists the targets that failed.
+    pub status: str,
+    /// An undo is not put on the undo list again.
+    pub undoing: bool,
+}
+
+/// One step that can be taken back.
+pub enum Step {
+    Moved(Vec<Pair>)
+    Copied(Vec<str>)
+    Made(str)
+    Renamed(Pair)
+    Trashed(Vec<str>)
+}
+
+/// Runs a program and returns what it printed, or nothing if it failed.
+fn output(program: str, move args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    command.args = move args
+    command.timeout_ns = 10000000000
+    try { .Some(std.sys.Process.run(command)?.stdout.clone()) } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
+/// Runs a program without waiting for what it opens.
+fn run(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    output(program, move args).is_some()
+}
+
+const TRANSFER: str = "out=$$1; verb=$$2; shift 2; : > \"$$out.tmp\"; while [ $$# -ge 2 ]; do if [ -e \"$$2\" ] || [ -L \"$$2\" ]; then false; elif [ \"$$verb\" = extract ]; then mkdir -- \"$$2\" && bsdtar -xf \"$$1\" -C \"$$2\"; elif [ \"$$verb\" = copy ]; then cp -a -n -T -- \"$$1\" \"$$2\"; else mv -n -T -- \"$$1\" \"$$2\"; fi || printf '%s\\000' \"$$2\" >> \"$$out.tmp\"; shift 2; done; mv -- \"$$out.tmp\" \"$$out\""
+
+const DETACH: str = "s=$$1; shift; setsid -f sh -c \"$$s\" sh \"$$@\" >/dev/null 2>&1"
+
+/// A name that is free in `dir`: "a.txt", else "a (2).txt", "a (3).txt", ...
+pub fn free_name(dir: str, name: str, folder: bool, used: Vec<str>) -> str needs { std.sys.Fs } {
+    if !used.contains(name) && !taken(std.path.join(dir, name)) {
+        return name.clone()
+    }
+    let cut = name.len()
+    if !folder {
+        for i in 1..name.len() {
+            if name.byte(i) == '.' { cut = i }
+        }
+    }
+    let stem = name[0..cut].clone()
+    let ending = name[cut..name.len()].clone()
+    loop (n: u64 = 2) {
+        let next = "$stem ($n)$ending"
+        if !used.contains(next) && !taken(std.path.join(dir, next)) {
+            return next
+        }
+        continue(n + 1)
+    }
+}
+
+const ZIP: str = "out=$$1; dir=$$2; target=$$3; shift 3; : > \"$$out.tmp\"; if [ -e \"$$target\" ]; then false; else bsdtar -a -cf \"$$target\" -C \"$$dir\" -- \"$$@\"; fi || printf '%s\\000' \"$$target\" >> \"$$out.tmp\"; mv -- \"$$out.tmp\" \"$$out\""
+
+/// Starts a job. `wait` runs it to the end before returning (used by the tests).
+/// A zip job packs `names` from the folder `pairs[0].from` into `pairs[0].to`.
+fn start(move job: Job, names: Vec<str>, wait: bool) -> Option<Job> needs { std.sys.Process } {
+    let script = if job.verb == .Zip { ZIP.clone() } else { TRANSFER.clone() }
+    let args: Vec<str> = if wait {
+        ["-c", script.clone(), "sh", job.status.clone()]
+    } else {
+        ["-c", DETACH.clone(), "sh", script.clone(), job.status.clone()]
+    }
+    if job.verb == .Zip {
+        args.push(job.pairs[0].from.clone())
+        args.push(job.pairs[0].to.clone())
+        for n in names {
+            args.push(n.clone())
+        }
+    } else {
+        args.push(match job.verb {
+            .Copy => "copy",
+            .Move => "move",
+            .Extract => "extract",
+            .Zip => "",
+        })
+        for p in job.pairs {
+            args.push(p.from.clone())
+            args.push(p.to.clone())
+        }
+    }
+    if run("sh", move args) { .Some(move job) } else { .None }
+}
+
+/// The trash as (address, where it came from).
+fn trash_list() -> Vec<Pair> needs { std.sys.Process } {
+    let out: Vec<Pair> = []
+    let text = output("gio", ["trash", "--list"]) ?? ""
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 {
+            out.push(Pair { from: parts[0].clone(), to: parts[1].clone() })
+        }
+    }
+    out
+}
+
+/// Moves to the trash and returns the addresses the new entries have there.
+fn trash(paths: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    let before: Vec<str> = []
+    for p in trash_list() {
+        before.push(p.from.clone())
+    }
+    let args: Vec<str> = ["trash", "--"]
+    for p in paths {
+        args.push(p.clone())
+    }
+    let _ = run("gio", move args)
+    let added: Vec<str> = []
+    for p in trash_list() {
+        if !before.contains(p.from) && paths.contains(p.to) {
+            added.push(p.from.clone())
+        }
+    }
+    added
+}
+
+fn restore(addresses: Vec<str>) -> u64 needs { std.sys.Process } {
+    let failed: u64 = 0
+    for a in addresses {
+        if !run("gio", ["trash", "--restore", a.clone()]) {
+            failed += 1
+        }
+    }
+    failed
+}

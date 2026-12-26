@@ -1,0 +1,78 @@
+namespace marrow
+
+// Archives through `bsdtar`, and the location bar with network addresses through `gio`.
+
+const ENDINGS: [str; 10] = [".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tar", ".tgz", ".zip", ".7z", ".rar", ".iso"]
+
+/// The name without its archive ending, if it has one.
+pub fn archive_stem(name: str) -> Option<str> {
+    let n = lower(name)
+    for ending in ENDINGS {
+        if n.ends_with(ending) && n.len() > ending.len() {
+            return .Some(name[0..name.len() - ending.len()].clone())
+        }
+    }
+    .None
+}
+
+/// Unpacks the archive under the cursor into a new folder next to it.
+fn extract_here(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if busy(mut s) { return }
+    let name = current_name(s)
+    let .Some(stem) = archive_stem(name) else {
+        s.note = "not an archive: $name"
+        return
+    }
+    let into = std.path.join(s.dir, free_name(s.dir, stem, true, []))
+    begin(mut s, .Extract, [Pair { from: current_path(s), to: move into }], [], false)
+}
+
+/// Packs the marked entries, or the one under the cursor, into a zip file.
+fn compress(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if busy(mut s) { return }
+    let picked = targets(s)
+    if picked.is_empty() { return }
+    let names: Vec<str> = []
+    for p in picked {
+        // `./` keeps bsdtar from reading a name like `@x` as something else.
+        names.push("./${leaf(p)}")
+    }
+    let base = if picked.len() == 1 { "${leaf(picked[0])}.zip" } else { "archive.zip" }
+    let target = std.path.join(s.dir, free_name(s.dir, base, false, []))
+    s.marks = []
+    begin(mut s, .Zip, [Pair { from: s.dir.clone(), to: move target }], names, false)
+}
+
+/// The local folder that `gio info` names for an address.
+pub fn local_path(info: str) -> Option<str> {
+    for line in info.lines() {
+        if line.starts_with("local path: ") {
+            return .Some(line[12..line.len()].clone())
+        }
+    }
+    .None
+}
+
+/// Opens what was typed into the location bar.
+fn go_to(mut s: State, typed: str) needs { std.sys.Fs, std.sys.Process } {
+    if typed.contains("://") && !typed.starts_with("file://") {
+        // No terminal to type a password into: keys or saved passwords only.
+        let found = output("sh", ["-c", "gio mount \"$$1\" </dev/null >/dev/null 2>&1; LC_ALL=C gio info \"$$1\"", "sh", typed.clone()])
+        let path = local_path(found ?? "")
+        if path is .Some(p) {
+            enter(mut s, p.clone(), "")
+        } else {
+            s.mode = .Browse
+            s.note = "cannot reach $typed (passwords cannot be typed here)"
+        }
+        return
+    }
+    let full = if typed == "~" || typed.starts_with("~/") { "${s.home}${typed[1..typed.len()]}" } else { typed.clone() }
+    let at = start_at(full, s.dir)
+    if !taken(at.from) {
+        s.mode = .Browse
+        s.note = "no such folder: $typed"
+        return
+    }
+    enter(mut s, at.from.clone(), at.to)
+}

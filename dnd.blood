@@ -1,0 +1,81 @@
+namespace marrow
+
+// Drag and drop. The window's C code starts drags and receives drops (patches/); the two
+// sides talk through small files: marrow-<pid>.drag and marrow-<pid>.drop.
+
+/// A `file://` address for a path.
+pub fn file_uri(path: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(path.len())
+    out.push_str("file://")
+    let digits = "0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '-' || b == '_' || b == '.' || b == '~' {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(digits.byte((b / 16).to_u64()))
+            out.push_byte(digits.byte((b % 16).to_u64()))
+        }
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => "file://$path"
+    }
+}
+
+fn exchange(s: State, ending: str) -> str {
+    std.path.join(s.run_dir, "marrow-${s.pid}.$ending")
+}
+
+/// Says what a drag that starts now would carry.
+fn offer_drag(mut s: State) needs { std.sys.Fs } {
+    if s.pid.is_empty() { return }
+    let list = ""
+    for path in targets(s) {
+        list.push(file_uri(path))
+        list.push("\r\n")
+    }
+    try { std.sys.write_text(exchange(s, "drag"), list)? } catch {
+        std.sys.IoError { .. } => s.note = "cannot prepare dragging"
+    }
+}
+
+/// Carries out a drop, if one has arrived. Our own drags move, other programs' copy.
+/// Files land in the folder under the pointer, else in the shown one.
+pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if s.pid.is_empty() { return false }
+    let file = exchange(s, "drop")
+    if !taken(file) { return false }
+    let report: Option<str> = try { .Some(std.sys.Fs.read_text(file)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    try { std.sys.Fs.remove(file)? } catch {
+        std.sys.IoError { .. } => s.note = "cannot clean up $file"
+    }
+    let .Some(text) = report else {
+        s.note = "cannot read what was dropped"
+        return true
+    }
+    let lines = text.lines()
+    if lines.is_empty() { return false }
+    let own = lines[0] == "own"
+    let paths: Vec<str> = []
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if line.starts_with("file://") {
+            paths.push(percent_decode(line[7..line.len()].clone()))
+        }
+    }
+    let into = if !s.over.is_empty() && is_folder(s.over) { s.over.clone() } else { s.dir.clone() }
+    // Letting go where the files already are is not a mistake to report.
+    let moving: Vec<str> = []
+    for p in paths {
+        if parent_of(p) != into && p != into {
+            moving.push(p.clone())
+        }
+    }
+    if moving.is_empty() || busy(mut s) { return true }
+    transfer(mut s, moving, into, own)
+    true
+}

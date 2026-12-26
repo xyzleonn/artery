@@ -1,0 +1,844 @@
+namespace marrow
+
+@derive(std.Eq, Copy)
+pub enum Mode {
+    Browse
+    Filter
+    NewFolder
+    Rename
+    Location
+}
+
+@derive(std.Eq, Copy)
+pub enum Sort {
+    Name
+    Size
+    Changed
+}
+
+pub struct Place {
+    pub name: str,
+    pub path: str,
+}
+
+/// A tab remembers its folder and what the cursor was on.
+pub struct Tab {
+    pub dir: str = "",
+    pub name: str = "",
+}
+
+/// Where the right-click menu is open.
+@derive(std.Copy)
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+}
+
+pub struct State {
+    pub dir: str = "/",
+    /// Everything in `dir`.
+    pub entries: Vec<Entry> = [],
+    /// Indices into `entries` that pass the filter.
+    pub shown: Vec<u64> = [],
+    /// Position of the cursor in `shown`.
+    pub sel: u64 = 0,
+    pub sort: Sort = Sort.Name,
+    pub reversed: bool = false,
+    /// Folders to return to with the back and forward buttons.
+    pub past: Vec<str> = [],
+    pub future: Vec<str> = [],
+    /// The list of shortcuts is showing.
+    pub help: bool = false,
+    /// What is inside the folder under the cursor.
+    pub preview: Vec<Entry> = [],
+    /// Size and date of what is under the cursor.
+    pub detail: str = "",
+    pub places: Vec<Place> = [],
+    pub drives: Vec<Drive> = [],
+    /// Where to go when the folder we are in goes away.
+    pub home: str = "/",
+    pub hidden: bool = false,
+    pub mode: Mode = Mode.Browse,
+    pub input: str = "",
+    pub note: str = "",
+    /// Marked names in `dir`.
+    pub menu: Option<Spot> = Option.None,
+    /// Names our drag and drop files; empty turns dragging off.
+    pub pid: str = "",
+    /// The folder under the pointer, where a drop would land.
+    pub over: str = "",
+    /// What the last single click was on; a double-click opens only that.
+    pub clicked: str = "",
+    pub marks: Vec<str> = [],
+    /// Paths waiting to be pasted.
+    pub clip: Vec<str> = [],
+    /// The clipboard moves instead of copying.
+    pub cut: bool = false,
+    pub job: Option<Job> = Option.None,
+    pub undo: Vec<Step> = [],
+    pub tabs: Vec<Tab> = [Tab {}],
+    pub tab: u64 = 0,
+    /// Where job status files go.
+    pub run_dir: str = "/tmp",
+    /// First lines of the text file under the cursor.
+    pub text: Vec<str> = [],
+    /// Where small copies of pictures are kept; empty turns them off.
+    pub cache: str = "",
+    pub wanted: Vec<Want> = [],
+    /// Status file of the running maker, and what it was asked for.
+    pub making: str = "",
+    pub asked: Vec<str> = [],
+    pub failed: Vec<str> = [],
+    /// Small copies on the graphics card, by their file.
+    pub pictures: Map<str, Picture> = Map.new(),
+    /// Run copy and move to the end at once (tests).
+    pub wait: bool = false,
+}
+
+pub enum Msg {
+    Step(i64)
+    First
+    Last
+    Open
+    Back
+    /// A click in the middle column, on a position in `shown`.
+    Pick(u64, u32)
+    /// The back and forward buttons.
+    HistoryBack
+    HistoryForward
+    /// A click on a part of the path, or anything else that names a folder.
+    Go(str)
+    /// A click on a column title.
+    SortBy(Sort)
+    ToggleHelp
+    CloseTabAt(u64)
+    /// A click in the details panel.
+    PickPreview(u64)
+    Place(u64)
+    ToggleHidden
+    StartFilter
+    StartNew
+    StartRename
+    Trash
+    Input(str)
+    Submit
+    Cancel
+    Quit
+    /// Marks or unmarks the cursor's entry and moves by the given number of rows.
+    Mark(i64)
+    /// Ctrl+click in the middle column.
+    MarkAt(u64)
+    MarkAll
+    Copy
+    Cut
+    Paste
+    Undo
+    NewTab
+    CloseTab
+    NextTab
+    Tab(u64)
+    /// Look whether the running job has finished.
+    Poll
+    /// Right-click on a row of the middle column.
+    Context(u64, f32, f32)
+    /// Right-click on the empty part of the middle column.
+    ContextHere(f32, f32)
+    CloseMenu
+    Terminal
+    Drive(u64)
+    Eject(u64)
+    EjectHere
+    Extract
+    Compress
+    StartLocation
+    /// The pointer is over a folder (or, empty, over none).
+    Over(str)
+    /// The button was let go on a row of the middle column.
+    Release(u64)
+}
+
+/// The entry under the cursor.
+pub fn current(s: State) -> Option<u64> {
+    if s.sel < s.shown.len() { .Some(s.shown[s.sel]) } else { .None }
+}
+
+fn current_name(s: State) -> str {
+    if current(s) is .Some(i) { s.entries[i].name.clone() } else { "" }
+}
+
+fn current_path(s: State) -> str {
+    std.path.join(s.dir, current_name(s))
+}
+
+fn listing(path: str, hidden: bool) -> Vec<Entry> needs { std.sys.Fs } {
+    try { read_dir(path, hidden)? } catch {
+        std.sys.IoError { .. } => []
+    }
+}
+
+fn parent_of(path: str) -> str {
+    std.path.parent(path) ?? ""
+}
+
+fn measured(dir: str, e: Entry) -> Entry needs { std.sys.Fs } {
+    try {
+        let meta = std.sys.Fs.lstat(std.path.join(dir, e.name))?
+        let stamp = std.time.format_rfc3339(meta.modified)
+        Entry { name: e.name.clone(), dir: e.dir, size: meta.len, modified: "${stamp[0..10]} ${stamp[11..16]}" }
+    } catch {
+        std.sys.IoError { .. } => Entry { name: e.name.clone(), dir: e.dir }
+    }
+}
+
+/// Adds size and date to each entry.
+fn measure(dir: str, list: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } {
+    let out: Vec<Entry> = []
+    for e in list {
+        // What cannot be read is still listed, just without size and date.
+        out.push(measured(dir, e))
+    }
+    out
+}
+
+/// True when `a` belongs before `b`: folders first, then by the chosen column.
+fn before(a: Entry, b: Entry, sort: Sort, reversed: bool) -> bool {
+    if a.dir != b.dir { return a.dir }
+    let x = lower(a.name)
+    let y = lower(b.name)
+    let (less, more) = match sort {
+        .Name => (x < y, y < x),
+        .Size => (a.size < b.size || (a.size == b.size && x < y), b.size < a.size || (a.size == b.size && y < x)),
+        .Changed => (a.modified < b.modified || (a.modified == b.modified && x < y), b.modified < a.modified || (a.modified == b.modified && y < x)),
+    }
+    if reversed { more } else { less }
+}
+
+/// Merge sort, so that large folders stay quick.
+fn arrange(list: Vec<Entry>, sort: Sort, reversed: bool) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    if list.len() < 2 {
+        for e in list {
+            out.push(Entry { name: e.name.clone(), dir: e.dir, size: e.size, modified: e.modified.clone() })
+        }
+        return out
+    }
+    let left: Vec<Entry> = []
+    let right: Vec<Entry> = []
+    for i in 0..list.len() {
+        let e = Entry { name: list[i].name.clone(), dir: list[i].dir, size: list[i].size, modified: list[i].modified.clone() }
+        if i < list.len() / 2 { left.push(move e) } else { right.push(move e) }
+    }
+    let a = arrange(left, sort, reversed)
+    let b = arrange(right, sort, reversed)
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() || j < b.len() {
+        let first = j >= b.len() || (i < a.len() && !before(b[j], a[i], sort, reversed))
+        let e = if first { a[i] } else { b[j] }
+        out.push(Entry { name: e.name.clone(), dir: e.dir, size: e.size, modified: e.modified.clone() })
+        if first { i += 1 } else { j += 1 }
+    }
+    out
+}
+
+/// Reads size, date and contents of what is under the cursor.
+fn look(mut s: State) needs { std.sys.Fs } {
+    s.preview = []
+    s.text = []
+    s.detail = ""
+    let .Some(i) = current(s) else { return }
+    let path = current_path(s)
+    if s.entries[i].dir {
+        s.preview = listing(path, s.hidden)
+    } else if !has_picture(s.entries[i].name) {
+        s.text = head_lines(path)
+    }
+    try {
+        let meta = std.sys.Fs.lstat(path)?
+        let day = std.time.format_rfc3339(meta.modified)[0..10].clone()
+        s.detail = if s.entries[i].dir { day } else { "${size_text(meta.len)}  $day" }
+    } catch {
+        std.sys.IoError { .. } => s.note = "cannot read ${s.entries[i].name}"
+    }
+}
+
+/// Applies the filter and puts the cursor on `name` if it is still shown.
+fn refilter(mut s: State, name: str) needs { std.sys.Fs } {
+    let needle = if s.mode == .Filter { lower(s.input) } else { "" }
+    let shown: Vec<u64> = []
+    let at = s.sel
+    s.sel = 0
+    let found = false
+    for i in 0..s.entries.len() {
+        if needle.is_empty() || lower(s.entries[i].name).contains(needle) {
+            if s.entries[i].name == name {
+                s.sel = shown.len()
+                found = true
+            }
+            shown.push(i)
+        }
+    }
+    if !found && at < shown.len() {
+        s.sel = at
+    }
+    s.shown = move shown
+    look(mut s)
+}
+
+/// Shows `dir`, with the cursor on `name`. Stays put if `dir` cannot be read.
+pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
+    let found: Option<Vec<Entry>> = try { .Some(read_dir(dir, s.hidden)?) } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let .Some(entries) = found else {
+        s.note = "cannot open $dir"
+        return
+    }
+    if dir != s.dir {
+        s.marks = []
+    }
+    let measured = measure(dir, entries)
+    s.entries = arrange(measured, s.sort, s.reversed)
+    s.dir = move dir
+    s.mode = .Browse
+    s.input = ""
+    s.note = ""
+    s.sel = 0
+    refilter(mut s, name)
+}
+
+fn reload(mut s: State, name: str) needs { std.sys.Fs } {
+    let at = s.sel
+    enter(mut s, s.dir.clone(), name)
+    if current_name(s) != name && at < s.shown.len() {
+        s.sel = at
+        look(mut s)
+    }
+    let kept: Vec<str> = []
+    for e in s.entries {
+        if s.marks.contains(e.name) {
+            kept.push(e.name.clone())
+        }
+    }
+    s.marks = move kept
+}
+
+/// The part of `path` after the last slash.
+pub fn leaf(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+fn move_to(mut s: State, to: u64) needs { std.sys.Fs } {
+    if s.shown.is_empty() { return }
+    s.sel = std.num.min(to, s.shown.len() - 1)
+    s.note = ""
+    look(mut s)
+}
+
+fn step(mut s: State, by: i64) needs { std.sys.Fs } {
+    let to = if by < 0 {
+        let back = (0 - by).to_u64()
+        if back > s.sel { 0 } else { s.sel - back }
+    } else {
+        s.sel + by.to_u64()
+    }
+    move_to(mut s, to)
+}
+
+fn toggle_mark(mut s: State) {
+    let name = current_name(s)
+    if name.is_empty() { return }
+    let kept: Vec<str> = []
+    for m in s.marks {
+        if m != name {
+            kept.push(m.clone())
+        }
+    }
+    if kept.len() == s.marks.len() {
+        kept.push(move name)
+    }
+    s.marks = move kept
+}
+
+/// What an action applies to: the marked entries, else the one under the cursor.
+pub fn targets(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in s.entries {
+        if s.marks.contains(e.name) {
+            out.push(std.path.join(s.dir, e.name))
+        }
+    }
+    if out.is_empty() && current(s).is_some() {
+        out.push(current_path(s))
+    }
+    out
+}
+
+fn count(n: u64) -> str {
+    if n == 1 { "1 item" } else { "$n items" }
+}
+
+fn take_to_clip(mut s: State, cut: bool) {
+    let picked = targets(s)
+    if picked.is_empty() { return }
+    let what = if cut { "move" } else { "copy" }
+    s.note = "${count(picked.len())} ready to $what: Ctrl+V"
+    s.clip = move picked
+    s.cut = cut
+    s.marks = []
+}
+
+fn busy(mut s: State) -> bool {
+    if s.job.is_some() {
+        s.note = "still working, one moment"
+        return true
+    }
+    false
+}
+
+fn begin(mut s: State, verb: Verb, move pairs: Vec<Pair>, names: Vec<str>, undoing: bool) needs { std.sys.Fs, std.sys.Process } {
+    let status = std.path.join(s.run_dir, "marrow-${std.perf.now_ns()}")
+    s.job = start(Job { verb, pairs: move pairs, status: move status, undoing }, names, s.wait)
+    if s.job.is_none() {
+        s.note = "cannot start"
+    } else if s.wait {
+        poll(mut s)
+    }
+}
+
+fn paste(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if busy(mut s) || s.clip.is_empty() { return }
+    let sources: Vec<str> = []
+    for p in s.clip {
+        sources.push(p.clone())
+    }
+    let cut = s.cut
+    if cut {
+        s.clip = []
+    }
+    transfer(mut s, sources, s.dir.clone(), cut)
+}
+
+/// Copies or moves `sources` into the folder `into`.
+fn transfer(mut s: State, sources: Vec<str>, into: str, cut: bool) needs { std.sys.Fs, std.sys.Process } {
+    let pairs: Vec<Pair> = []
+    let used: Vec<str> = []
+    for from in sources {
+        if !taken(from) { continue }
+        if into == from || into.starts_with("$from/") {
+            s.note = "a folder cannot go into itself: ${leaf(from)}"
+            return
+        }
+        if cut && parent_of(from) == into { continue }
+        let name = free_name(into, leaf(from), is_folder(from), used)
+        used.push(name.clone())
+        pairs.push(Pair { from: from.clone(), to: std.path.join(into, name) })
+    }
+    if pairs.is_empty() {
+        s.note = "nothing to paste here"
+        return
+    }
+    let verb: Verb = if cut { .Move } else { .Copy }
+    begin(mut s, verb, move pairs, [], false)
+}
+
+/// Finishes the job once its status file is there.
+fn poll(mut s: State) needs { std.sys.Fs } {
+    let .Some(job) = std.mem.replace(mut s.job, Option<Job>.None) else { return }
+    let failed: Option<str> = try { .Some(std.sys.Fs.read_text(job.status)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    let .Some(report) = failed else {
+        s.job = .Some(move job)
+        return
+    }
+    let tidy: bool = try {
+        std.sys.Fs.remove(job.status)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let bad = report.split("\u{0}")
+    let done: Vec<Pair> = []
+    let made: Vec<str> = []
+    let errors: u64 = 0
+    for p in job.pairs {
+        let ok = !bad.contains(p.to)
+        if !ok { errors += 1 }
+        if job.verb != .Move && taken(p.to) {
+            made.push(p.to.clone())
+        } else if job.verb == .Move && ok {
+            done.push(Pair { from: p.from.clone(), to: p.to.clone() })
+        }
+    }
+    if !job.undoing {
+        if !made.is_empty() { s.undo.push(.Copied(move made)) }
+        if !done.is_empty() { s.undo.push(.Moved(move done)) }
+    }
+    let name = current_name(s)
+    reload(mut s, name)
+    let did = match job.verb {
+        .Copy => "copied",
+        .Move => "moved",
+        .Extract => "extracted",
+        .Zip => "compressed",
+    }
+    s.note = if errors > 0 { "failed for ${count(errors)}" } else { "$did ${count(job.pairs.len())}" }
+    if !tidy {
+        s.note.push(" (left a status file in ${s.run_dir})")
+    }
+}
+
+fn trash_targets(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if busy(mut s) { return }
+    let picked = targets(s)
+    if picked.is_empty() { return }
+    let added = trash(picked)
+    let left: u64 = 0
+    for p in picked {
+        if taken(p) { left += 1 }
+    }
+    let gone = picked.len() - left
+    if !added.is_empty() {
+        s.undo.push(.Trashed(move added))
+    }
+    s.marks = []
+    reload(mut s, "")
+    s.note = if left > 0 { "cannot move to trash: ${count(left)}" } else { "moved to trash: ${count(gone)}" }
+}
+
+fn undo_last(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if busy(mut s) { return }
+    if s.undo.is_empty() {
+        s.note = "nothing to undo"
+        return
+    }
+    let taken_step: Option<Step> = try { .Some(s.undo.pop()?) } catch {
+        NotFound { .. } => .None
+    }
+    let .Some(last) = taken_step else { return }
+    match move last {
+        .Moved(pairs) => {
+            let back: Vec<Pair> = []
+            for p in pairs {
+                back.push(Pair { from: p.to.clone(), to: p.from.clone() })
+            }
+            begin(mut s, .Move, move back, [], true)
+        }
+        .Copied(paths) => {
+            let _ = trash(paths)
+            reload(mut s, "")
+            s.note = "undone: copies are in the trash"
+        }
+        .Made(path) => {
+            let _ = trash([path.clone()])
+            reload(mut s, "")
+            s.note = "undone: ${leaf(path)} is in the trash"
+        }
+        .Renamed(pair) => {
+            try {
+                rename_entry(parent_of(pair.to), leaf(pair.to), leaf(pair.from))?
+                reload(mut s, leaf(pair.from))
+                s.note = "undone: rename"
+            } catch {
+                FileError { message } => s.note = message.clone()
+                std.sys.IoError { .. } => s.note = "cannot undo the rename"
+            }
+        }
+        .Trashed(addresses) => {
+            let failed = restore(addresses)
+            reload(mut s, "")
+            s.note = if failed > 0 { "cannot restore ${count(failed)}" } else { "restored from trash" }
+        }
+    }
+}
+
+fn save_tab(mut s: State) {
+    let tabs: Vec<Tab> = []
+    for i in 0..s.tabs.len() {
+        if i == s.tab {
+            tabs.push(Tab { dir: s.dir.clone(), name: current_name(s) })
+        } else {
+            tabs.push(Tab { dir: s.tabs[i].dir.clone(), name: s.tabs[i].name.clone() })
+        }
+    }
+    s.tabs = move tabs
+}
+
+/// Enters the folder of tab `i`, or the nearest one above that still opens.
+fn load_tab(mut s: State, i: u64) needs { std.sys.Fs } {
+    let dir = s.tabs[i].dir.clone()
+    while dir != "/" && !is_folder(dir) {
+        dir = parent_of(dir)
+    }
+    s.tab = i
+    let name = s.tabs[i].name.clone()
+    enter(mut s, move dir, name)
+}
+
+fn show_tab(mut s: State, i: u64) needs { std.sys.Fs } {
+    if i >= s.tabs.len() || i == s.tab { return }
+    save_tab(mut s)
+    load_tab(mut s, i)
+}
+
+fn close_tab(mut s: State) needs { std.sys.Fs } {
+    if s.tabs.len() < 2 { return }
+    let tabs: Vec<Tab> = []
+    for i in 0..s.tabs.len() {
+        if i != s.tab {
+            tabs.push(Tab { dir: s.tabs[i].dir.clone(), name: s.tabs[i].name.clone() })
+        }
+    }
+    s.tabs = move tabs
+    load_tab(mut s, std.num.min(s.tab, s.tabs.len() - 1))
+}
+
+fn close_tab_at(mut s: State, i: u64) needs { std.sys.Fs } {
+    if i == s.tab {
+        close_tab(mut s)
+        return
+    }
+    if i >= s.tabs.len() || s.tabs.len() < 2 { return }
+    let tabs: Vec<Tab> = []
+    for k in 0..s.tabs.len() {
+        if k != i {
+            tabs.push(Tab { dir: s.tabs[k].dir.clone(), name: s.tabs[k].name.clone() })
+        }
+    }
+    s.tabs = move tabs
+    if i < s.tab { s.tab -= 1 }
+}
+
+/// Goes one step through the folders already visited.
+fn travel(mut s: State, back: bool) needs { std.sys.Fs } {
+    let from = s.dir.clone()
+    let next: Option<str> = try { .Some(if back { s.past.pop()? } else { s.future.pop()? }) } catch {
+        NotFound { .. } => .None
+    }
+    let .Some(to) = next else { return }
+    enter(mut s, move to, leaf(from))
+    if s.dir != from {
+        if back { s.future.push(move from) } else { s.past.push(move from) }
+    }
+}
+
+/// Remembers where we came from, unless the move was through the history or a tab.
+pub fn update(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
+    let quiet = msg is .HistoryBack || msg is .HistoryForward || msg is .Poll || msg is .NewTab || msg is .NextTab || msg is .Tab(_) || msg is .CloseTab || msg is .CloseTabAt(_)
+    let from = s.dir.clone()
+    act(mut s, move msg)
+    if !quiet && s.dir != from {
+        s.past.push(move from)
+        s.future = []
+    }
+}
+
+fn open_current(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(i) = current(s) else { return }
+    let path = current_path(s)
+    if s.entries[i].dir {
+        enter(mut s, move path, "")
+    } else if !run("sh", ["-c", "setsid -f xdg-open \"$$1\" >/dev/null 2>&1", "sh", move path]) {
+        s.note = "cannot open ${s.entries[i].name}"
+    }
+}
+
+fn submit(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let name = s.input.clone()
+    match s.mode {
+        .Browse => open_current(mut s),
+        .Filter => open_current(mut s),
+        .Location => go_to(mut s, name),
+        .NewFolder => {
+            try {
+                new_folder(s.dir, name)?
+                s.undo.push(.Made(std.path.join(s.dir, name)))
+                reload(mut s, name)
+            } catch {
+                FileError { message } => s.note = message.clone()
+                std.sys.IoError { .. } => s.note = "cannot make $name"
+            }
+        }
+        .Rename => {
+            let from = current_name(s)
+            if from == name {
+                s.mode = .Browse
+                return
+            }
+            try {
+                rename_entry(s.dir, from, name)?
+                s.undo.push(.Renamed(Pair { from: std.path.join(s.dir, from), to: std.path.join(s.dir, name) }))
+                reload(mut s, name)
+            } catch {
+                FileError { message } => s.note = message.clone()
+                std.sys.IoError { .. } => s.note = "cannot rename $from"
+            }
+        }
+    }
+}
+
+fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
+    if s.help && (msg is .Cancel) {
+        s.help = false
+        return
+    }
+    // Choosing anything closes the menu; so does Escape, which does nothing else then.
+    if !(msg is .Poll) && !(msg is .Over(_)) && !(msg is .Release(_)) {
+        let was_open = s.menu.is_some()
+        s.menu = .None
+        if was_open && (msg is .Cancel) { return }
+    }
+    match move msg {
+        .Context(at, x, y) => {
+            if at < s.shown.len() {
+                // A click outside the marked entries means only that one.
+                if !s.marks.contains(s.entries[s.shown[at]].name) { s.marks = [] }
+                move_to(mut s, at)
+                s.menu = .Some(Spot { x, y })
+            }
+        }
+        .ContextHere(x, y) => s.menu = .Some(Spot { x, y }),
+        .CloseMenu => {}
+        .Drive(i) => open_drive(mut s, i),
+        .Eject(i) => eject(mut s, i),
+        .EjectHere => eject_here(mut s),
+        .Extract => extract_here(mut s),
+        .Compress => compress(mut s),
+        .StartLocation => {
+            s.mode = .Location
+            s.input = s.dir.clone()
+            s.note = ""
+        }
+        .Terminal => {
+            if !run("sh", ["-c", "setsid -f foot -D \"$$1\" >/dev/null 2>&1", "sh", s.dir.clone()]) {
+                s.note = "cannot open a terminal"
+            }
+        }
+        .Step(by) => step(mut s, by),
+        .First => move_to(mut s, 0),
+        .Last => move_to(mut s, std.u64.MAX),
+        .Open => open_current(mut s),
+        .Back => {
+            let above = parent_of(s.dir)
+            if !above.is_empty() {
+                let from = leaf(s.dir)
+                enter(mut s, move above, from)
+            }
+        }
+        .Pick(at, clicks) => {
+            if at >= s.shown.len() { return }
+            // A plain click on something unmarked means only that.
+            if !s.marks.contains(s.entries[s.shown[at]].name) { s.marks = [] }
+            move_to(mut s, at)
+            if clicks < 2 {
+                s.clicked = current_path(s)
+                offer_drag(mut s)
+            } else if !s.entries[s.shown[at]].dir && s.clicked == current_path(s) {
+                open_current(mut s)
+            }
+        }
+        // Folders open on release, so that they can be dragged.
+        .Release(at) => {
+            if at == s.sel && s.mode != .Rename && current(s) is .Some(i) {
+                if s.entries[i].dir { open_current(mut s) }
+            }
+        }
+        .Over(path) => s.over = move path,
+        .HistoryBack => travel(mut s, true),
+        .HistoryForward => travel(mut s, false),
+        .Go(path) => enter(mut s, move path, ""),
+        .SortBy(column) => {
+            s.reversed = if s.sort == column { !s.reversed } else { false }
+            s.sort = column
+            let name = current_name(s)
+            reload(mut s, name)
+        }
+        .ToggleHelp => s.help = !s.help,
+        .CloseTabAt(i) => close_tab_at(mut s, i),
+        .PickPreview(i) => {
+            if i >= s.preview.len() { return }
+            let name = s.preview[i].name.clone()
+            enter(mut s, current_path(s), name)
+        }
+        .Place(i) => {
+            if i < s.places.len() {
+                enter(mut s, s.places[i].path.clone(), "")
+            }
+        }
+        .ToggleHidden => {
+            let name = current_name(s)
+            s.hidden = !s.hidden
+            reload(mut s, name)
+        }
+        .StartFilter => {
+            s.mode = .Filter
+            s.input = ""
+        }
+        .StartNew => {
+            s.mode = .NewFolder
+            s.input = ""
+            s.note = ""
+        }
+        .StartRename => {
+            if current(s).is_some() {
+                s.input = current_name(s)
+                s.mode = .Rename
+                s.note = ""
+            }
+        }
+        .Trash => trash_targets(mut s),
+        .Mark(by) => {
+            toggle_mark(mut s)
+            step(mut s, by)
+        }
+        .MarkAt(at) => {
+            if at < s.shown.len() {
+                move_to(mut s, at)
+                toggle_mark(mut s)
+            }
+        }
+        .MarkAll => {
+            let all: Vec<str> = []
+            for i in s.shown {
+                all.push(s.entries[i].name.clone())
+            }
+            s.marks = move all
+        }
+        .Copy => take_to_clip(mut s, false),
+        .Cut => take_to_clip(mut s, true),
+        .Paste => paste(mut s),
+        .Undo => undo_last(mut s),
+        .NewTab => {
+            save_tab(mut s)
+            s.tabs.push(Tab { dir: s.dir.clone(), name: current_name(s) })
+            s.tab = s.tabs.len() - 1
+        }
+        .CloseTab => close_tab(mut s),
+        .NextTab => show_tab(mut s, (s.tab + 1) % s.tabs.len()),
+        .Tab(i) => show_tab(mut s, i),
+        .Poll => poll(mut s),
+        .Input(text) => {
+            s.input = move text
+            if s.mode == .Filter {
+                let name = current_name(s)
+                refilter(mut s, name)
+            }
+        }
+        .Submit => submit(mut s),
+        .Cancel => {
+            if s.mode == .Browse {
+                if s.marks.is_empty() { s.clip = [] }
+                s.marks = []
+            }
+            let name = current_name(s)
+            s.mode = .Browse
+            s.input = ""
+            s.note = ""
+            refilter(mut s, name)
+        }
+        .Quit => {}
+    }
+}

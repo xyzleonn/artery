@@ -1,0 +1,196 @@
+// Draws every picture in assets/ and the app icon.  Run from the repo root:
+//     blood run tools/assets.blood
+namespace assets
+
+const MONO: str = "font-family=\"ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace\""
+
+/// o bone, s shadow, r marrow, h highlight, d deep red.
+fn bone() -> Vec<str> {
+    [
+        "..oooo................oooo..",
+        ".oooooo..............oooooo.",
+        "oooooooo............oooooooo",
+        "oooooooooooooooooooooooooooo",
+        ".oooooorrrrrrrrrrrrrroooooo.",
+        "..ooorrhhrrrrrrrrrrrrrrooo..",
+        "..ooorrrrrrrrdrrrrhhrrrooo..",
+        ".oooooorrrrrrdrrrrrrroooooo.",
+        "oooooooooooooooooooooooooooo",
+        "ssssssss............ssssssss",
+        ".ssssss..............ssssss.",
+        "..ssss................ssss..",
+    ]
+}
+
+/// The six letters of the name, five by seven cells each.
+fn letters() -> Vec<Vec<str>> {
+    let m: Vec<str> = ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"]
+    let a: Vec<str> = [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]
+    let r: Vec<str> = ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]
+    let r2: Vec<str> = ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]
+    let o: Vec<str> = [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]
+    let w: Vec<str> = ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"]
+    [m, a, r, r2, o, w]
+}
+
+fn rect(x: u64, y: u64, w: u64, h: u64, fill: str) -> str {
+    "<rect x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" fill=\"$fill\"/>"
+}
+
+fn text(x: u64, y: u64, size: u64, fill: str, body: str) -> str {
+    "<text x=\"$x\" y=\"$y\" $MONO font-size=\"$size\" fill=\"$fill\">$body</text>"
+}
+
+fn pixels(rows: Vec<str>, x: u64, y: u64, cell: u64) -> str {
+    let out = ""
+    for row in 0..rows.len() {
+        for col in 0..rows[row].len() {
+            let c = rows[row].byte(col)
+            let fill = if c == 'o' { "#f2f0eb" } else if c == 's' { "#9e9a94" } else if c == 'r' { "#dc1f3a" } else if c == 'h' { "#ff4057" } else if c == 'd' { "#8f1226" } else { "" }
+            if !fill.is_empty() {
+                out.push(rect(x + col * cell, y + row * cell, cell, cell, fill))
+            }
+        }
+    }
+    out
+}
+
+fn word(x: u64, y: u64, cell: u64, fill: str) -> str {
+    let out = ""
+    let all = letters()
+    for i in 0..all.len() {
+        for row in 0..all[i].len() {
+            for col in 0..all[i][row].len() {
+                if all[i][row].byte(col) == '#' {
+                    out.push(rect(x + (i * 6 + col) * cell, y + row * cell, cell, cell, fill))
+                }
+            }
+        }
+    }
+    out
+}
+
+fn open(w: u64, h: u64, label: str, css: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" width=\"$w\" height=\"$h\" role=\"img\" aria-label=\"$label\">\n<style>$css @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .move { opacity: 0; } }</style>\n${rect(0, 0, w, h, "#0a0a0a")}\n"
+}
+
+fn hero() -> str {
+    let css = "@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } } @keyframes rise { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-92px); opacity: 0; } } @keyframes spin { to { transform: rotate(360deg); } } @keyframes sweep { 0% { transform: translateY(-20px); } 100% { transform: translateY(300px); } } @keyframes blink { 50% { opacity: 0.2; } } .bone { animation: bob 4s ease-in-out infinite; } .cell { opacity: 0; animation: rise 3.6s linear infinite; } .ring { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; } .sweep { animation: sweep 7s linear infinite; } .blink { animation: blink 1.6s steps(1, end) infinite; }"
+    let out = open(960, 280, "MARROW, a file explorer written in Blood", css)
+    out.push("<defs><pattern id=\"d\" width=\"4\" height=\"4\" patternUnits=\"userSpaceOnUse\"><rect width=\"1\" height=\"1\" fill=\"#f2f0eb\" opacity=\"0.06\"/><rect x=\"2\" y=\"2\" width=\"1\" height=\"1\" fill=\"#dc1f3a\" opacity=\"0.09\"/></pattern></defs>")
+    out.push("<rect x=\"0.5\" y=\"0.5\" width=\"959\" height=\"279\" fill=\"url(#d)\" stroke=\"#2a2826\"/>")
+    out.push(rect(0, 0, 960, 2, "#dc1f3a"))
+    out.push("<rect class=\"sweep move\" x=\"1\" y=\"0\" width=\"958\" height=\"2\" fill=\"#dc1f3a\" opacity=\"0.35\"/>")
+    out.push(text(32, 30, 11, "#f2f0eb", "FILES"))
+    out.push(rect(32, 38, 34, 2, "#dc1f3a"))
+    out.push(text(86, 30, 11, "#6f6b66", "TABS"))
+    out.push(text(136, 30, 11, "#6f6b66", "PREVIEW"))
+    out.push(text(208, 30, 11, "#6f6b66", "TRASH"))
+    out.push(text(266, 30, 11, "#6f6b66", "DRIVES"))
+    out.push("<text x=\"928\" y=\"30\" $MONO font-size=\"11\" fill=\"#6f6b66\" text-anchor=\"end\">DRAWN IN BLOOD 0.0.23</text>")
+    out.push("<line x1=\"0\" y1=\"42\" x2=\"960\" y2=\"42\" stroke=\"#2a2826\"/>")
+    out.push("<circle class=\"ring\" cx=\"188\" cy=\"158\" r=\"96\" fill=\"none\" stroke=\"#3f3b37\" stroke-dasharray=\"4 7\"/>")
+    // Blood cells leaving the marrow.
+    let cells: Vec<(u64, u64, u64)> = [(112, 150, 0), (146, 146, 14), (178, 152, 7), (214, 148, 25), (246, 154, 18), (162, 156, 30), (232, 150, 10)]
+    for (x, y, late) in cells {
+        out.push("<g class=\"cell\" style=\"animation-delay: ${late / 10}.${late % 10}s\">${rect(x + 2, y, 6, 2, "#ff4057")}${rect(x, y + 2, 10, 6, "#dc1f3a")}${rect(x + 3, y + 3, 4, 4, "#8f1226")}${rect(x + 2, y + 8, 6, 2, "#dc1f3a")}</g>")
+    }
+    out.push("<g class=\"bone\" shape-rendering=\"crispEdges\">${pixels(bone(), 62, 104, 9)}</g>")
+    out.push("<g shape-rendering=\"crispEdges\">${word(400, 92, 13, "#4a1520")}${word(394, 86, 13, "#f2f0eb")}</g>")
+    out.push("<text class=\"blink\" x=\"394\" y=\"214\" $MONO font-size=\"15\" fill=\"#dc1f3a\">\u{25b8}</text>")
+    out.push(text(414, 214, 15, "#d8d5cf", "a file explorer, written in Blood"))
+    out.push(text(394, 242, 12, "#6f6b66", "tabs \u{b7} preview \u{b7} trash and undo \u{b7} drag and drop"))
+    out.push("\n</svg>\n")
+    out
+}
+
+fn divider() -> str {
+    let css = "@keyframes sweep { 0% { transform: translateX(-120px); opacity: 0; } 12%, 88% { opacity: 1; } 100% { transform: translateX(960px); opacity: 0; } } .pulse { animation: sweep 3.2s linear infinite; }"
+    let out = open(960, 18, "section divider", css)
+    out.push("<line x1=\"0\" y1=\"9\" x2=\"960\" y2=\"9\" stroke=\"#2a2826\"/>")
+    out.push(rect(0, 8, 18, 2, "#dc1f3a"))
+    out.push(rect(942, 8, 18, 2, "#dc1f3a"))
+    out.push("<rect class=\"pulse move\" x=\"0\" y=\"7\" width=\"92\" height=\"4\" fill=\"#dc1f3a\"/>")
+    out.push("<g shape-rendering=\"crispEdges\">${pixels(bone(), 466, 3, 1)}</g>")
+    out.push("\n</svg>\n")
+    out
+}
+
+fn card(x: u64, w: u64, edge: str, title: str, lines: Vec<str>) -> str {
+    let out = "<rect x=\"$x\" y=\"70\" width=\"$w\" height=\"186\" fill=\"#131211\" stroke=\"$edge\"/>${rect(x, 70, w, 2, edge)}${text(x + 16, 98, 11, "#9e9a94", title)}"
+    for i in 0..lines.len() {
+        out.push(text(x + 16, 130 + i * 27, 12, "#f2f0eb", lines[i]))
+    }
+    out
+}
+
+fn architecture() -> str {
+    let css = "@keyframes flow { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } } .wire { stroke-dasharray: 6 6; animation: flow 1.1s linear infinite; }"
+    let out = open(960, 290, "How Marrow is put together", css)
+    out.push(text(24, 30, 11, "#9e9a94", "architecture."))
+    out.push(text(128, 30, 11, "#f2f0eb", "Blood keeps the state and draws the window; the system does the heavy lifting."))
+    out.push("<line x1=\"0\" y1=\"44\" x2=\"960\" y2=\"44\" stroke=\"#2a2826\"/>")
+    out.push(card(28, 236, "#3f3b37", "WINDOW", ["Blood pkg/ui", "wgpu \u{b7} Vulkan", "Wayland", "small C patch: mouse, drag"]))
+    out.push(card(358, 244, "#dc1f3a", "MARROW (*.blood)", ["state + history + tabs", "table, sidebar, preview", "copy, move, undo", "drives and archives"]))
+    out.push(card(696, 236, "#3f3b37", "SYSTEM", ["cp \u{b7} mv \u{b7} gio trash", "udisks \u{b7} lsblk", "bsdtar \u{b7} xdg-open", "ffmpegthumbnailer"]))
+    for x in [264u64, 602u64] {
+        out.push("<line class=\"wire\" x1=\"$x\" y1=\"163\" x2=\"${x + 94}\" y2=\"163\" stroke=\"#dc1f3a\" stroke-width=\"1.6\"/>")
+    }
+    out.push("\n</svg>\n")
+    out
+}
+
+fn line_count(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?.split("\n").len() - 1
+}
+
+/// How much of the source is which language, counted from the files themselves.
+fn languages() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let blood: u64 = 0
+    let tests: u64 = 0
+    for e in std.sys.Fs.list(".")? {
+        if !e.name.ends_with(".blood") { continue }
+        if e.name.ends_with("_tests.blood") { tests += line_count(e.name)? } else { blood += line_count(e.name)? }
+    }
+    blood += line_count("tools/assets.blood")?
+    let c = line_count("patches/mouse-and-drag.patch")?
+    let sh = line_count("build.sh")? + line_count("install.sh")? + line_count("wgpu-cc")?
+    let parts: Vec<(str, u64, str)> = [("Blood", blood, "#dc1f3a"), ("Blood tests", tests, "#8f1226"), ("C patch", c, "#9e9a94"), ("Shell", sh, "#3f3b37")]
+    let total = blood + tests + c + sh
+    let out = open(960, 92, "Source by language", "@keyframes live { 50% { opacity: 0.75; } } .bar { animation: live 2.4s ease-in-out infinite; }")
+    out.push(text(24, 28, 11, "#9e9a94", "source, counted in lines."))
+    let x: u64 = 24
+    let key: u64 = 24
+    for i in 0..parts.len() {
+        let (name, n, fill) = parts[i].clone()
+        let w = n * 912 / total
+        out.push("<rect class=\"bar\" style=\"animation-delay: 0.${i * 2}s\" x=\"$x\" y=\"42\" width=\"$w\" height=\"14\" fill=\"$fill\"/>")
+        out.push(rect(key, 70, 10, 10, fill))
+        out.push(text(key + 16, 79, 12, "#d8d5cf", "$name $n"))
+        x += w
+        key += 190
+    }
+    out.push("\n</svg>\n")
+    out
+}
+
+fn icon() -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\" shape-rendering=\"crispEdges\">\n${rect(0, 0, 32, 32, "#0e0d0c")}${rect(0, 0, 32, 2, "#dc1f3a")}${pixels(bone(), 2, 11, 1)}\n</svg>\n"
+}
+
+fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.write_text("assets/hero.svg", hero())?
+            std.sys.write_text("assets/divider.svg", divider())?
+            std.sys.write_text("assets/architecture.svg", architecture())?
+            std.sys.write_text("assets/languages.svg", languages()?)?
+            std.sys.write_text("data/marrow.svg", icon())?
+            std.sys.Stdio.eprintln("assets written")
+            0
+        } catch {
+            std.sys.IoError { .. } => 1
+            std.Malformed { .. } => 1
+        }
+    }
+}

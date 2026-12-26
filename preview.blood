@@ -1,0 +1,168 @@
+namespace marrow
+
+// The right column: the first lines of a text file, or a small copy of a picture or video.
+// `ffmpegthumbnailer` makes the small copies in the background; `pkg/image` reads them.
+
+pub const BIG: u64 = 512
+pub const SMALL: u64 = 48
+
+/// A small copy that is wanted: of which file, where it is stored, and how large.
+pub struct Want {
+    pub from: str,
+    pub file: str,
+    pub size: u64,
+}
+
+/// A small copy that is on the graphics card.
+@derive(std.Copy)
+pub struct Picture {
+    pub id: ui.ImageId,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// True for pictures and videos, by their ending.
+pub fn has_picture(name: str) -> bool {
+    let n = lower(name)
+    for ending in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".mp4", ".mkv", ".webm", ".mov", ".avi"] {
+        if n.ends_with(ending) { return true }
+    }
+    false
+}
+
+@overflow(wrap)
+fn fingerprint(s: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..s.len() {
+        h = (h ^ s.byte(i).to_u64()) * 1099511628211
+    }
+    h
+}
+
+/// Where the small copy of `path` is kept. A changed file gets a new one.
+fn thumb_file(cache: str, path: str, size: u64) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let meta = std.sys.Fs.lstat(path)?
+        .Some("$cache/${fingerprint("$path ${meta.len} ${std.time.format_rfc3339(meta.modified)}")}-$size.png")
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+/// The first lines of a text file; nothing for anything else.
+pub fn head_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    try {
+        let meta = std.sys.Fs.lstat(path)?
+        if meta.kind != .File { return [] }
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let bytes = std.sys.Fs.read_exact_at(fd, 0, std.num.min(meta.len, 4096))?
+        lines_of(bytes.view_of())
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+}
+
+fn lines_of(bytes: [u8]) -> Vec<str> {
+    for b in bytes {
+        if b == 0 { return [] }
+    }
+    // The cut at 4096 bytes may fall inside a character.
+    for drop in 0..4u64 {
+        if drop > bytes.len() { break }
+        let text: Option<str> = try { .Some(std.text.from_utf8_slice(bytes[0..bytes.len() - drop])?) } catch {
+            std.Malformed { .. } => .None
+        }
+        if text is .Some(t) {
+            let out: Vec<str> = []
+            for line in t.lines() {
+                if out.len() == 60 { break }
+                let wide = line.replace("\t", "    ")
+                out.push(wide[0..wide.floor_char_boundary(std.num.min(wide.len(), 120))].clone())
+            }
+            return out
+        }
+    }
+    []
+}
+
+/// Which small copies are on screen: the one under the cursor first, then the rows around it.
+pub fn plan(mut s: State) needs { std.sys.Fs } {
+    s.wanted = []
+    if s.cache.is_empty() { return }
+    if current(s) is .Some(i) {
+        if !s.entries[i].dir && has_picture(s.entries[i].name) {
+            want(mut s, std.path.join(s.dir, s.entries[i].name), BIG)
+        }
+    }
+    let first: u64 = if s.sel > 30 { s.sel - 30 } else { 0 }
+    for at in first..std.num.min(first + 60, s.shown.len()) {
+        let i = s.shown[at]
+        if !s.entries[i].dir && has_picture(s.entries[i].name) {
+            want(mut s, std.path.join(s.dir, s.entries[i].name), SMALL)
+        }
+    }
+}
+
+fn want(mut s: State, move from: str, size: u64) needs { std.sys.Fs } {
+    if thumb_file(s.cache, from, size) is .Some(file) {
+        s.wanted.push(Want { from: move from, file: file.clone(), size })
+    }
+}
+
+const THUMBS: str = "out=$$1; shift; while [ $$# -ge 3 ]; do if [ ! -e \"$$2\" ]; then timeout 20 ffmpegthumbnailer -P file -i \"$$1\" -o \"$$2.part.png\" -s \"$$3\" >/dev/null 2>&1 && mv -- \"$$2.part.png\" \"$$2\"; fi; shift 3; done; : > \"$$out\""
+
+/// Starts making the missing copies, and notices when that has finished.
+pub fn start_thumbs(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if !s.making.is_empty() {
+        if !taken(s.making) { return }
+        // What was asked for and still is not there cannot be made.
+        for file in s.asked {
+            if !taken(file) && !s.failed.contains(file) {
+                s.failed.push(file.clone())
+            }
+        }
+        let tidy: bool = try {
+            std.sys.Fs.remove(s.making)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !tidy { s.note = "cannot clean up ${s.making}" }
+        s.making = ""
+    }
+    let status = std.path.join(s.run_dir, "marrow-thumbs-${std.perf.now_ns()}")
+    let args: Vec<str> = if s.wait {
+        ["-c", THUMBS.clone(), "sh", status.clone()]
+    } else {
+        ["-c", DETACH.clone(), "sh", THUMBS.clone(), status.clone()]
+    }
+    let asked: Vec<str> = []
+    for w in s.wanted {
+        if !s.failed.contains(w.file) && !taken(w.file) {
+            args.push(w.from.clone())
+            args.push(w.file.clone())
+            args.push("${w.size}")
+            asked.push(w.file.clone())
+        }
+    }
+    if asked.is_empty() { return }
+    if run("sh", move args) {
+        s.asked = move asked
+        s.making = move status
+    }
+}
+
+/// Reads a small copy into RGBA pixels.
+pub fn read_thumb(file: str) -> Option<image.Image> needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let bytes = std.sys.Fs.read(file)?
+        .Some(image.decode(bytes.view_of(), image.Caps.default())?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        _ => {
+            std.sys.Stdio.eprintln("cannot read the small copy $file")
+            .None
+        }
+    }
+}

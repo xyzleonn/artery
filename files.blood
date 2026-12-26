@@ -1,0 +1,130 @@
+namespace marrow
+
+/// One entry of a folder.
+pub struct Entry {
+    pub name: str,
+    pub dir: bool,
+    /// Filled in for the shown folder only.
+    pub size: u64 = 0,
+    /// Last change as "2026-12-26 14:05", which sorts as text.
+    pub modified: str = "",
+}
+
+/// A request that is refused, with a message for the user.
+pub struct FileError {
+    pub message: str,
+}
+
+/// True for a name that stays inside its folder.
+pub fn plain_name(s: str) -> bool {
+    !s.is_empty() && s != "." && s != ".." && !s.contains("/") && !s.contains("\u{0}")
+}
+
+/// ASCII lower case, so that sorting and searching ignore case.
+pub fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+fn sorted(names: Vec<str>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for n in names {
+        keys.push("${lower(n)}\u{0}$n")
+    }
+    keys.sort()
+    let out: Vec<str> = []
+    for k in keys {
+        let parts = k.split("\u{0}")
+        out.push(parts[1].clone())
+    }
+    out
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Folders first, then files, each by name. A link to a folder counts as a folder.
+pub fn read_dir(path: str, hidden: bool) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Vec<str> = []
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(path)? {
+        if hidden || !e.name.starts_with(".") {
+            if e.kind == .Dir || (e.kind == .Symlink && is_folder(std.path.join(path, e.name))) {
+                dirs.push(e.name.clone())
+            } else {
+                files.push(e.name.clone())
+            }
+        }
+    }
+    let out: Vec<Entry> = []
+    for n in sorted(dirs) {
+        out.push(Entry { name: n.clone(), dir: true })
+    }
+    for n in sorted(files) {
+        out.push(Entry { name: n.clone(), dir: false })
+    }
+    out
+}
+
+/// True when something, even a broken link, has this path.
+fn taken(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn new_path(dir: str, name: str) -> str needs { std.sys.Fs } fails { FileError } {
+    if !plain_name(name) {
+        fail FileError { message: "name not allowed: $name" }
+    }
+    let path = std.path.join(dir, name)
+    if taken(path) {
+        fail FileError { message: "already there: $name" }
+    }
+    path
+}
+
+pub fn new_folder(dir: str, name: str) needs { std.sys.Fs } fails { FileError, std.sys.IoError } {
+    let path = new_path(dir, name)?
+    std.sys.Fs.create_dir(path)?
+}
+
+/// Renames inside one folder. Never writes over something else.
+pub fn rename_entry(dir: str, from: str, to: str) needs { std.sys.Fs } fails { FileError, std.sys.IoError } {
+    let target = new_path(dir, to)?
+    std.sys.Fs.rename(std.path.join(dir, from), target)?
+}
+
+/// "812 B", "4.2 KB", "1.0 GB".
+pub fn size_text(n: u64) -> str {
+    if n < 1024 {
+        return "$n B"
+    }
+    let units = ["KB", "MB", "GB", "TB"]
+    let unit: u64 = 0
+    let tenths = n / 1024 * 10 + n % 1024 * 10 / 1024
+    while tenths >= 10240 && unit + 1 < units.len() {
+        tenths = tenths / 1024
+        unit += 1
+    }
+    "${tenths / 10}.${tenths % 10} ${units[unit]}"
+}

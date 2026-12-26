@@ -1,0 +1,14 @@
+namespace marrow
+
+test "folders, files, addresses and relative paths are understood" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
+        std.sys.write_text(std.path.join(t.path(), "d/a b.txt"), "x")?
+        let folder = start_at("d/", t.path())
+        assert folder.from == std.path.join(t.path(), "d") && folder.to == ""
+        let file = start_at("file://${t.path()}/d/a%20b.txt", "/")
+        assert file.from == std.path.join(t.path(), "d") && file.to == "a b.txt"
+    }
+}

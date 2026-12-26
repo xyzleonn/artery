@@ -1,0 +1,42 @@
+namespace marrow
+
+test "compress and extract give the same files back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "@odd -name.txt"), "one")?
+        std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
+        std.sys.write_text(std.path.join(t.path(), "d/in.txt"), "two")?
+        let s = State { run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "")
+        update(mut s, .MarkAll)
+        update(mut s, .Compress)
+        assert s.note == "compressed 1 item"
+        enter(mut s, t.path(), "archive.zip")
+        update(mut s, .Extract)
+        assert std.sys.Fs.read_text(std.path.join(t.path(), "archive/@odd -name.txt"))? == "one"
+        assert std.sys.Fs.read_text(std.path.join(t.path(), "archive/d/in.txt"))? == "two"
+    }
+}
+
+test "the location bar takes paths, and names are read from gio" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "sub"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .StartLocation)
+        assert s.input == t.path()
+        update(mut s, .Input("sub"))
+        update(mut s, .Submit)
+        assert leaf(s.dir) == "sub" && s.mode == .Browse
+        update(mut s, .StartLocation)
+        update(mut s, .Input("/no/such/place"))
+        update(mut s, .Submit)
+        assert leaf(s.dir) == "sub" && s.note == "no such folder: /no/such/place"
+        assert archive_stem("a.tar.gz") is .Some(_)
+        assert archive_stem("a.txt") is .None
+        assert (local_path("x\nlocal path: /run/user/1/gvfs/sftp:host=h\ny") ?? "") == "/run/user/1/gvfs/sftp:host=h"
+    }
+}

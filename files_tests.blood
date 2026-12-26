@@ -1,0 +1,55 @@
+namespace marrow
+
+fn names(entries: Vec<Entry>) -> str {
+    let out = ""
+    for e in entries {
+        out.push(e.name)
+        out.push(if e.dir { "/ " } else { " " })
+    }
+    out
+}
+
+fn refused(dir: str, from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        rename_entry(dir, from, to)?
+        false
+    } catch {
+        FileError { .. } => true
+        std.sys.IoError { .. } => false
+    }
+}
+
+test "folders come first and case is ignored" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "b.txt"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "A.txt"), "x")?
+        std.sys.write_text(std.path.join(t.path(), ".secret"), "x")?
+        std.sys.Fs.create_dir(std.path.join(t.path(), "zeta"))?
+        assert names(read_dir(t.path(), false)?) == "zeta/ A.txt b.txt "
+        assert names(read_dir(t.path(), true)?) == "zeta/ .secret A.txt b.txt "
+    }
+}
+
+test "rename and new folder never write over anything" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "one")?
+        std.sys.write_text(std.path.join(t.path(), "b"), "two")?
+        assert refused(t.path(), "a", "b")
+        assert refused(t.path(), "a", "../c")
+        assert refused(t.path(), "missing", "a")
+        assert std.sys.Fs.read_text(std.path.join(t.path(), "b"))? == "two"
+        rename_entry(t.path(), "a", "c")?
+        new_folder(t.path(), "d")?
+        assert names(read_dir(t.path(), false)?) == "d/ b c "
+    }
+}
+
+test "sizes are short" {
+    assert size_text(812) == "812 B"
+    assert size_text(4300) == "4.1 KB"
+    assert size_text(1073741824) == "1.0 GB"
+}

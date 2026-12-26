@@ -1,0 +1,48 @@
+namespace marrow
+
+/// What another program may hand us: a folder, a file, a `file://` address or a relative path.
+/// Returns the folder to show and the name to put the cursor on.
+pub fn start_at(arg: str, cwd: str) -> Pair needs { std.sys.Fs } {
+    let path = if arg.starts_with("file://") { percent_decode(arg[7..arg.len()].clone()) } else { arg.clone() }
+    let full = if path.starts_with("/") { path.clone() } else { std.path.join(cwd, path) }
+    let tidy = std.path.normalize(full)
+    if is_folder(tidy) || !taken(tidy) {
+        Pair { from: tidy.clone(), to: "" }
+    } else {
+        Pair { from: parent_of(tidy), to: leaf(tidy) }
+    }
+}
+
+fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(b - 'a' + 10)
+    } else if b >= 'A' && b <= 'F' {
+        .Some(b - 'A' + 10)
+    } else {
+        .None
+    }
+}
+
+fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '%' && i + 2 < s.len() {
+            if hex(s.byte(i + 1)) is .Some(high) {
+                if hex(s.byte(i + 2)) is .Some(low) {
+                    out.push_byte(high * 16 + low)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => s.clone()
+    }
+}

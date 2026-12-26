@@ -1,0 +1,116 @@
+namespace marrow
+
+fn listing_of(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for e in read_dir(dir, false)? {
+        out.push(e.name)
+        out.push(if e.dir { "/ " } else { " " })
+    }
+    out
+}
+
+test "copy keeps both, never writes over, and names with spaces and quotes survive" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a 'x' $$y.txt"), "one")?
+        let s = State { run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "")
+        update(mut s, .Copy)
+        update(mut s, .Paste)
+        assert s.job.is_none()
+        assert listing_of(t.path())? == "a 'x' $$y (2).txt a 'x' $$y.txt "
+        assert s.note == "copied 1 item"
+    }
+}
+
+test "cut and paste moves marked entries into a folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "into"))?
+        std.sys.write_text(std.path.join(t.path(), "a"), "new")?
+        std.sys.write_text(std.path.join(t.path(), "b"), "b")?
+        std.sys.write_text(std.path.join(t.path(), "into/a"), "old")?
+        let s = State { run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "a")
+        update(mut s, .Mark(1))
+        update(mut s, .Mark(1))
+        assert s.marks.len() == 2
+        update(mut s, .Cut)
+        enter(mut s, std.path.join(t.path(), "into"), "")
+        update(mut s, .Paste)
+        assert listing_of(t.path())? == "into/ "
+        assert listing_of(s.dir)? == "a a (2) b "
+        assert std.sys.Fs.read_text(std.path.join(s.dir, "a"))? == "old"
+        update(mut s, .Undo)
+        assert listing_of(t.path())? == "into/ a b "
+        assert std.sys.Fs.read_text(std.path.join(t.path(), "a"))? == "new"
+    }
+}
+
+test "a folder cannot be pasted into itself" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
+        let s = State { run_dir: t.path(), wait: true }
+        enter(mut s, t.path(), "")
+        update(mut s, .Copy)
+        update(mut s, .Open)
+        update(mut s, .Paste)
+        assert s.note == "a folder cannot go into itself: d"
+        assert listing_of(s.dir)? == ""
+    }
+}
+
+test "a background job is picked up when it has finished" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        let s = State { run_dir: t.path() }
+        enter(mut s, t.path(), "")
+        update(mut s, .Copy)
+        update(mut s, .Paste)
+        for _i in 0..300 {
+            if s.job.is_none() { break }
+            let _ = run("sleep", ["0.02"])
+            update(mut s, .Poll)
+        }
+        assert s.job.is_none() && s.note == "copied 1 item"
+    }
+}
+
+test "undo takes back a rename" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .StartRename)
+        update(mut s, .Input("b"))
+        update(mut s, .Submit)
+        update(mut s, .Undo)
+        assert listing_of(t.path())? == "a "
+    }
+}
+
+test "tabs keep their own folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .NewTab)
+        update(mut s, .Open)
+        update(mut s, .NextTab)
+        assert s.dir == t.path() && s.tab == 0
+        update(mut s, .NextTab)
+        assert leaf(s.dir) == "d"
+        update(mut s, .CloseTab)
+        assert s.dir == t.path() && s.tabs.len() == 1
+    }
+}

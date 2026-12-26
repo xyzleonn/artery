@@ -1,0 +1,97 @@
+namespace marrow
+
+fn here(s: State) -> str {
+    if current(s) is .Some(i) { s.entries[i].name.clone() } else { "" }
+}
+
+test "moving in and out keeps the cursor on where you came from" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
+        std.sys.Fs.create_dir(std.path.join(t.path(), "b"))?
+        std.sys.write_text(std.path.join(t.path(), "b/inside.txt"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        assert here(s) == "a"
+        update(mut s, .Step(1))
+        assert here(s) == "b"
+        assert s.preview.len() == 1
+        update(mut s, .Open)
+        assert here(s) == "inside.txt"
+        update(mut s, .Back)
+        assert here(s) == "b"
+        update(mut s, .Step(-9))
+        assert here(s) == "a"
+    }
+}
+
+test "the filter narrows the list and ignores case" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "Alpha"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "beta"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .StartFilter)
+        update(mut s, .Input("BE"))
+        assert s.shown.len() == 1 && here(s) == "beta"
+        update(mut s, .Cancel)
+        assert s.shown.len() == 2 && here(s) == "beta"
+    }
+}
+
+test "new folder and rename leave the cursor on the result" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "z"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .StartNew)
+        update(mut s, .Input("made"))
+        update(mut s, .Submit)
+        assert here(s) == "made" && s.mode == .Browse
+        update(mut s, .StartRename)
+        update(mut s, .Input("z"))
+        update(mut s, .Submit)
+        assert here(s) == "made" && s.note == "already there: z"
+        update(mut s, .Input("moved"))
+        update(mut s, .Submit)
+        assert here(s) == "moved"
+    }
+}
+
+test "back and forward walk through the visited folders" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .Open)
+        assert leaf(s.dir) == "a"
+        update(mut s, .HistoryBack)
+        assert s.dir == t.path() && here(s) == "a"
+        update(mut s, .HistoryForward)
+        assert leaf(s.dir) == "a"
+    }
+}
+
+test "column titles sort, folders stay first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "z"))?
+        std.sys.write_text(std.path.join(t.path(), "a"), "xxx")?
+        std.sys.write_text(std.path.join(t.path(), "b"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        assert s.entries[0].name == "z" && s.entries[1].name == "a" && s.entries[1].size == 3
+        update(mut s, .SortBy(.Size))
+        assert s.entries[0].name == "z" && s.entries[1].name == "b"
+        update(mut s, .SortBy(.Size))
+        assert s.entries[1].name == "a"
+    }
+}

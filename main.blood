@@ -1,0 +1,127 @@
+namespace marrow
+
+@derive(std.Eq, Copy)
+pub enum Win {
+    Main
+}
+
+/// Home and the usual folders, those that exist.
+fn find_places(home: str) -> Vec<Place> needs { std.sys.Fs } {
+    let out = [Place { name: "home", path: home.clone() }]
+    for name in ["Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music"] {
+        let path = std.path.join(home, name)
+        if (std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
+            out.push(Place { name: lower(name), path: move path })
+        }
+    }
+    out.push(Place { name: "system /", path: "/" })
+    out
+}
+
+/// This program's process number, as the window's drag and drop code uses it.
+fn own_pid() -> str needs { std.sys.Process } {
+    let parent = output("sh", ["-c", "echo $$PPID"]) ?? ""
+    parent.trim().clone()
+}
+
+/// The folder for small copies; empty if it cannot be made.
+fn thumb_dir(home: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let base = std.path.join(home, ".cache/marrow")
+    let path = std.path.join(base, "thumbs")
+    try {
+        std.sys.Fs.make_dir_all(path)?
+        path.clone()
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("no preview pictures: cannot make $path")
+            ""
+        }
+    }
+}
+
+/// Puts finished copies on the graphics card, a few per frame. True if any arrived.
+fn load_pictures(mut s: State, window: u64) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    if window == 0 { return false }
+    if s.pictures.len() > 300 {
+        s.pictures.for_each { _file, p => let _ = ui.WindowHost.release_image(window, p.id.raw.to_u64()) }
+        s.pictures = Map.new()
+    }
+    let loaded: u64 = 0
+    for w in s.wanted {
+        if loaded == 4 { break }
+        if s.pictures.contains(w.file) || s.failed.contains(w.file) || !taken(w.file) { continue }
+        if read_thumb(w.file) is .Some(img) {
+            let id = ui.WindowHost.image(window, 0, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+            s.pictures.insert(w.file.clone(), Picture { id: ui.ImageId { raw: id.to_u32() }, w: img.w.to_f32(), h: img.h.to_f32() })
+            loaded += 1
+        } else {
+            s.failed.push(w.file.clone())
+        }
+    }
+    loaded > 0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { ui.WindowHost } {
+            let args = std.os.args()
+            let home = std.sys.Env.var("HOME") ?? "/"
+            let cwd = std.sys.Env.var("PWD") ?? home.clone()
+            let start = start_at(if args.len() > 0 { args[0].clone() } else { home.clone() }, cwd)
+            let state = State { places: find_places(home), pid: own_pid(), home: home.clone(), run_dir: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", cache: thumb_dir(home) }
+            enter(mut state, start.from.clone(), start.to.clone())
+            if state.dir == "/" && state.entries.is_empty() {
+                enter(mut state, move home, "")
+            }
+            let windows = ui.app.Runner.open<Win, Msg>()
+            defer windows.close()
+            windows.font(ui.FACE_USER, "JetBrainsMono Nerd Font")
+            windows.font(ui.FACE_USER + 1u8, "Anton")
+            let looked: u64 = 0
+            let _ = find_drives(mut state)
+            while windows.next(
+                mut state,
+                |_s, mut sh| sh.window(.Main, "Marrow", 1100.0, 700.0),
+                |_w, s, mut v| draw(s, mut v),
+                |mut s, move msg, mut cmds| on(mut s, move msg, mut cmds),
+            ) {
+                // A stick plugged in shows up within a few seconds.
+                let now = std.perf.now_ns()
+                if now - looked > 3000000000 {
+                    looked = now
+                    if find_drives(mut state) {
+                        windows.invalidate(.Main)
+                    }
+                }
+                if take_drop(mut state) {
+                    windows.invalidate(.Main)
+                }
+                plan(mut state)
+                start_thumbs(mut state)
+                if load_pictures(mut state, windows.window_handle(.Main)) {
+                    windows.invalidate(.Main)
+                }
+                windows.set_idle_wait_ms(if state.making.is_empty() { 1000 } else { 100 })
+            }
+            0
+        }
+    }
+}
+
+/// Runs a message, then moves the keyboard to the text field if one has just opened.
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process } {
+    let before = s.mode
+    let quit = msg is .Quit
+    let polled = msg is .Poll
+    let was_idle = s.job.is_none()
+    update(mut s, move msg)
+    if s.job.is_some() && (was_idle || polled) {
+        cmds.after(std.time.millis(200), .Poll)
+    }
+    if quit {
+        cmds.quit()
+    }
+    if before == .Browse && s.mode != .Browse {
+        cmds.focus(ui.key("layers").child("root").child("bar").child("input"))
+    }
+}

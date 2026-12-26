@@ -1,0 +1,111 @@
+namespace marrow
+
+// Drives in the sidebar. `lsblk` lists them; `udisksctl` mounts and ejects without root.
+
+@derive(std.Eq)
+pub struct Drive {
+    pub dev: str,
+    pub name: str,
+    /// Where it is mounted, or empty.
+    pub at: str,
+    pub removable: bool,
+}
+
+/// Undoes the `\x20` escapes of `lsblk -P`.
+fn unescape(s: str) -> str {
+    percent_decode(s.replace("%", "%25").replace("\\x", "%"))
+}
+
+/// Reads `lsblk -Pno PATH,LABEL,SIZE,FSTYPE,HOTPLUG,MOUNTPOINT`.
+pub fn parse_drives(text: str) -> Vec<Drive> {
+    let out: Vec<Drive> = []
+    for line in text.lines() {
+        let parts = line.split("\"")
+        if parts.len() < 12 { continue }
+        let label = unescape(parts[3])
+        let size = parts[5].clone()
+        let kind = parts[7].clone()
+        let hotplug = parts[9] == "1"
+        let at = unescape(parts[11])
+        if kind.is_empty() || kind == "swap" || kind == "crypto_LUKS" { continue }
+        let outside = at.starts_with("/run/media/") || at.starts_with("/mnt/")
+        // Mounted system partitions and unnamed internal ones stay out of the way.
+        if !outside && !(at.is_empty() && (hotplug || !label.is_empty())) { continue }
+        let name = if label.is_empty() { "$size drive" } else { label.clone() }
+        out.push(Drive { dev: parts[1].clone(), name: move name, at: move at, removable: hotplug })
+    }
+    out
+}
+
+/// Looks for drives again. True if the list changed.
+pub fn find_drives(mut s: State) -> bool needs { std.sys.Process } {
+    let text = output("lsblk", ["-Pno", "PATH,LABEL,SIZE,FSTYPE,HOTPLUG,MOUNTPOINT"]) ?? ""
+    let found = parse_drives(text)
+    if found == s.drives { return false }
+    s.drives = move found
+    true
+}
+
+/// `udisksctl` may ask for a password in its own window, so it gets time.
+fn udisks(move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let command = std.sys.command("udisksctl")
+    command.args = move args
+    command.timeout_ns = 120000000000
+    try {
+        let _ = std.sys.Process.run(command)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+}
+
+fn open_drive(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
+    if i >= s.drives.len() { return }
+    let dev = s.drives[i].dev.clone()
+    let name = s.drives[i].name.clone()
+    if s.drives[i].at.is_empty() {
+        if !udisks(["mount", "-b", dev.clone()]) {
+            s.note = "cannot mount $name"
+            return
+        }
+        let _ = find_drives(mut s)
+    }
+    for d in s.drives {
+        if d.dev == dev && !d.at.is_empty() {
+            enter(mut s, d.at.clone(), "")
+            return
+        }
+    }
+}
+
+fn eject(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
+    if i >= s.drives.len() || s.drives[i].at.is_empty() || busy(mut s) { return }
+    let dev = s.drives[i].dev.clone()
+    let name = s.drives[i].name.clone()
+    let at = s.drives[i].at.clone()
+    let removable = s.drives[i].removable
+    // Nothing of ours may stay on it.
+    if s.dir == at || s.dir.starts_with("$at/") {
+        enter(mut s, s.home.clone(), "")
+    }
+    if !udisks(["unmount", "-b", dev.clone()]) {
+        s.note = "$name is still in use"
+        return
+    }
+    let off = removable && udisks(["power-off", "-b", move dev])
+    let _ = find_drives(mut s)
+    s.note = if off { "$name can be unplugged" } else { "$name is unmounted" }
+}
+
+/// Ejects the drive that the shown folder is on.
+fn eject_here(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..s.drives.len() {
+        let at = s.drives[i].at.clone()
+        if !at.is_empty() && (s.dir == at || s.dir.starts_with("$at/")) {
+            eject(mut s, i)
+            return
+        }
+    }
+    s.note = "this folder is not on a drive that can be ejected"
+}
