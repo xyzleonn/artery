@@ -459,7 +459,17 @@ fn table(mut v: ui.View<Msg>, s: State, rows: u64, look: Look, dated: bool) {
                 }
             }
             let folder = if s.entries[entry].dir { std.path.join(s.dir, s.entries[entry].name) } else { "" }
-            v.on_input { move ev => row_pointer(move ev, at, folder, s.over) }
+            if s.picker is .Some(p) {
+                v.on_input { move ev =>
+                    if ev.kind is .Up { button: .Left } && !ev.mods.cmd && folder != "" {
+                        return .Send(.Release(at))
+                    }
+                    if ev.mods.cmd && !p.multi { return .Pass }
+                    pointer(move ev, .Pick(at, 1), .Pick(at, 2), .MarkAt(at))
+                }
+            } else {
+                v.on_input { move ev => row_pointer(move ev, at, folder, s.over) }
+            }
         }
     }
 }
@@ -475,6 +485,7 @@ fn details(mut v: ui.View<Msg>, s: State, w: f32, rows: u64, look: Look) {
         v.row("facts", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center, style: look.plain }) { mut v => v.text("t", s.detail, look.quiet) }
         v.row("buttons", ui.Box { h: .Fixed { pt: 30.0 }, gap: 6.0, align: .Center }) { mut v =>
             button(mut v, "open", "", "Open", .Some(.Open), look)
+            if s.picker.is_some() { return }
             if !s.entries[i].dir && archive_stem(name) is .Some(_) {
                 button(mut v, "extract", "", "Extract", .Some(.Extract), look)
             } else {
@@ -612,7 +623,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let look = look_of(mut v)
     let ground = v.style(ui.Style { bg: .Some(ink(GROUND)) })
     // Everything above and below the table's rows.
-    let height = v.vp().h - 186.0
+    let height = v.vp().h - if s.picker.is_some() { 160.0 } else { 186.0 }
     let rows: u64 = if height < LINE { 1 } else { (height / LINE).to_u64() }
     v.stack("layers", ui.Box { h: .Fill, style: ground }) { mut v =>
     v.col("root", ui.Box { h: .Fill, style: look.plain }) { mut v =>
@@ -629,11 +640,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.col("split", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: look.edge }) { mut v => v.text("t", "", look.edge) }
             }
             v.col("main", ui.Box { h: .Fill, style: look.plain }) { mut v =>
-                actions(mut v, s, look, wide - taken)
-                tabs(mut v, s, look, wide - taken)
+                if s.picker.is_none() {
+                    actions(mut v, s, look, wide - taken)
+                    tabs(mut v, s, look, wide - taken)
+                }
                 rule(mut v, "under", 1.0, look.edge)
                 table(mut v, s, rows, look, wide >= 760.0)
-                v.on_input { move ev => blank_pointer(move ev, s.over) }
+                if s.picker.is_some() {
+                    v.on_input { move ev => wheel(move ev) }
+                } else {
+                    v.on_input { move ev => blank_pointer(move ev, s.over) }
+                }
             }
             if wide >= 1000.0 {
                 v.col("split2", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: look.edge }) { mut v => v.text("t", "", look.edge) }
@@ -642,6 +659,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         rule(mut v, "above", 1.0, look.edge)
         status(mut v, s, look)
+        if s.picker is .Some(p) {
+            picker_bar(mut v, p, s.mode, look)
+        }
     }
     if s.menu is .Some(at) {
         menu(mut v, s, at, look)
@@ -650,30 +670,67 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         help(mut v, look)
     }
     }
-    keys(mut v, s.mode)
+    keys(mut v, s.mode, s.picker)
 }
 
-fn keys(mut v: ui.View<Msg>, mode: Mode) {
+fn picker_bar(mut v: ui.View<Msg>, p: Picker, mode: Mode, look: Look) {
+    v.row("picker", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 8.0, pad: sides(12.0, 12.0), style: look.panel }) { mut v =>
+        if p.kind == .Save {
+            v.text("filename", "File name", look.text)
+            v.field("save-name", "File name", p.name, ui.FieldSpec { font: .Some(font(14.0)) }) { move t => Msg.SaveName(t) }
+            button(mut v, "mkdir", "", "New folder", .Some(.StartNew), look)
+        } else {
+            v.text("title", p.title, look.text)
+        }
+        gap(mut v, "space")
+        if p.filters.active < p.filters.items.len() {
+            let filter = p.filters.items[p.filters.active].label.clone()
+            if p.filters.items.len() > 1 {
+                button(mut v, "filter", "", filter, .Some(.NextFilter), look)
+            } else {
+                v.text("filter", filter, look.dim)
+            }
+        }
+        button(mut v, "close", "", "Cancel", .Some(.Quit), look)
+        let label = if p.replace.is_empty() { p.accept.clone() } else { "Replace" }
+        button(mut v, "choose", "", label, if mode == .Browse || mode == .Filter { .Some(.Choose) } else { .None }, look)
+    }
+}
+
+fn keys(mut v: ui.View<Msg>, mode: Mode, picker: Option<Picker>) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Up, ui.Mods {}, Msg.Step(-1))
     v.key(.Down, ui.Mods {}, Msg.Step(1))
     v.key(.PageUp, ui.Mods {}, Msg.Step(-15))
     v.key(.PageDown, ui.Mods {}, Msg.Step(15))
     v.key(.Char { ch: 'q' }, ctrl, Msg.Quit)
-    v.key(.F { n: 1 }, ui.Mods {}, Msg.ToggleHelp)
+    if picker.is_none() { v.key(.F { n: 1 }, ui.Mods {}, Msg.ToggleHelp) }
     if mode != .Browse {
         v.key(.Enter, ui.Mods {}, Msg.Submit)
         v.key(.Escape, ui.Mods {}, Msg.Cancel)
         return
     }
-    v.key(.Enter, ui.Mods {}, Msg.Open)
+    v.key(.Enter, ui.Mods {}, if picker.is_some() { Msg.Choose } else { Msg.Open })
     v.key(.Right, ui.Mods {}, Msg.Open)
     v.key(.Left, ui.Mods {}, Msg.Back)
     v.key(.Left, ui.Mods { opt: true }, Msg.HistoryBack)
     v.key(.Right, ui.Mods { opt: true }, Msg.HistoryForward)
     v.key(.Up, ui.Mods { opt: true }, Msg.Back)
     v.key(.Backspace, ui.Mods {}, Msg.Back)
-    v.key(.Escape, ui.Mods {}, Msg.Cancel)
+    v.key(.Escape, ui.Mods {}, if picker.is_some() { Msg.Quit } else { Msg.Cancel })
+    v.key(.Home, ui.Mods {}, Msg.First)
+    v.key(.End, ui.Mods {}, Msg.Last)
+    v.key(.Char { ch: 'f' }, ctrl, Msg.StartFilter)
+    v.key(.Char { ch: 'h' }, ctrl, Msg.ToggleHidden)
+    v.key(.Char { ch: 'l' }, ctrl, Msg.StartLocation)
+    if picker is .Some(p) {
+        if p.multi {
+            v.key(.Space, ui.Mods {}, Msg.Mark(1))
+            v.key(.Down, ui.Mods { shift: true }, Msg.Mark(1))
+            v.key(.Up, ui.Mods { shift: true }, Msg.Mark(-1))
+        }
+        return
+    }
     v.key(.Space, ui.Mods {}, Msg.Mark(1))
     v.key(.Down, ui.Mods { shift: true }, Msg.Mark(1))
     v.key(.Up, ui.Mods { shift: true }, Msg.Mark(-1))
@@ -685,13 +742,8 @@ fn keys(mut v: ui.View<Msg>, mode: Mode) {
     v.key(.Char { ch: 't' }, ctrl, Msg.NewTab)
     v.key(.Char { ch: 'w' }, ctrl, Msg.CloseTab)
     v.key(.Tab, ctrl, Msg.NextTab)
-    v.key(.Home, ui.Mods {}, Msg.First)
-    v.key(.End, ui.Mods {}, Msg.Last)
     v.key(.Delete, ui.Mods {}, Msg.Trash)
     v.key(.F { n: 2 }, ui.Mods {}, Msg.StartRename)
-    v.key(.Char { ch: 'f' }, ctrl, Msg.StartFilter)
-    v.key(.Char { ch: 'h' }, ctrl, Msg.ToggleHidden)
     v.key(.Char { ch: 'e' }, ctrl, Msg.EjectHere)
-    v.key(.Char { ch: 'l' }, ctrl, Msg.StartLocation)
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }, Msg.StartNew)
 }

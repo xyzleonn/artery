@@ -35,6 +35,7 @@ pub struct Spot {
 }
 
 pub struct State {
+    pub picker: Option<Picker> = Option.None,
     pub dir: str = "/",
     /// Everything in `dir`.
     pub entries: Vec<Entry> = [],
@@ -100,6 +101,9 @@ pub struct State {
 pub enum Msg {
     Step(i64)
     First
+    Choose
+    NextFilter
+    SaveName(str)
     Last
     Open
     Back
@@ -272,7 +276,7 @@ fn refilter(mut s: State, name: str) needs { std.sys.Fs } {
     s.sel = 0
     let found = false
     for i in 0..s.entries.len() {
-        if needle.is_empty() || lower(s.entries[i].name).contains(needle) {
+        if picker_visible(s.picker, s.entries[i]) && (needle.is_empty() || lower(s.entries[i].name).contains(needle)) {
             if s.entries[i].name == name {
                 s.sel = shown.len()
                 found = true
@@ -298,6 +302,11 @@ pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
     }
     if dir != s.dir {
         s.marks = []
+        if s.picker is .Some(p) {
+            let next = p.clone()
+            next.replace = ""
+            s.picker = .Some(move next)
+        }
     }
     let measured = measure(dir, entries)
     s.entries = arrange(measured, s.sort, s.reversed)
@@ -643,6 +652,8 @@ fn open_current(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     let path = current_path(s)
     if s.entries[i].dir {
         enter(mut s, move path, "")
+    } else if s.picker.is_some() {
+        picker_open_file(mut s)
     } else if !run("sh", ["-c", "setsid -f xdg-open \"$$1\" >/dev/null 2>&1", "sh", move path]) {
         s.note = "cannot open ${s.entries[i].name}"
     }
@@ -719,6 +730,9 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
                 s.note = "cannot open a terminal"
             }
         }
+        .Choose => picker_choose(mut s),
+        .NextFilter => picker_next_filter(mut s),
+        .SaveName(name) => picker_set_name(mut s, move name),
         .Step(by) => step(mut s, by),
         .First => move_to(mut s, 0),
         .Last => move_to(mut s, std.u64.MAX),
@@ -737,7 +751,7 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
             move_to(mut s, at)
             if clicks < 2 {
                 s.clicked = current_path(s)
-                offer_drag(mut s)
+                if s.picker.is_none() { offer_drag(mut s) }
             } else if !s.entries[s.shown[at]].dir && s.clicked == current_path(s) {
                 open_current(mut s)
             }

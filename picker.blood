@@ -1,0 +1,180 @@
+namespace artery
+
+@derive(std.Eq, Copy)
+pub enum PickKind {
+    File
+    Folder
+    Save
+}
+
+@derive(std.Json)
+pub struct PickerFilter {
+    pub label: str = "",
+    pub patterns: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct PickerFilters {
+    pub items: Vec<PickerFilter> = [],
+    pub active: u64 = 0,
+}
+
+pub struct Picker {
+    pub kind: PickKind,
+    pub multi: bool,
+    pub title: str,
+    pub accept: str,
+    pub name: str,
+    pub replace: str = "",
+    pub paths: Vec<str> = [],
+    pub filters: PickerFilters = PickerFilters {},
+}
+
+/// --pick-{file,folder,save} START TITLE ACCEPT NAME MULTIPLE [FILTERS_JSON]
+fn picker_args(args: Vec<str>) -> Option<Picker> {
+    if args.len() < 6 || args.len() > 7 { return .None }
+    let kind = match args[0] {
+        "--pick-file" => PickKind.File,
+        "--pick-folder" => PickKind.Folder,
+        "--pick-save" => PickKind.Save,
+        _ => return .None,
+    }
+    let filters = if args.len() == 7 { std.json.decode<PickerFilters>(args[6]) ?? PickerFilters {} } else { PickerFilters {} }
+    .Some(Picker { kind, title: args[2].clone(), accept: args[3].clone(), name: args[4].clone(), multi: args[5] == "1", filters: move filters })
+}
+
+fn picker_set_name(mut s: State, move name: str) {
+    if s.picker is .Some(p) {
+        let next = p.clone()
+        next.name = move name
+        next.replace = ""
+        s.picker = .Some(move next)
+        s.note = ""
+    }
+}
+
+fn picker_open_file(mut s: State) needs { std.sys.Fs } {
+    if s.picker is .Some(p) {
+        if p.kind == .Save {
+            picker_set_name(mut s, current_name(s))
+        } else if p.kind == .File {
+            picker_choose(mut s)
+        }
+    }
+}
+
+fn picker_choose(mut s: State) needs { std.sys.Fs } {
+    let .Some(p) = s.picker else { return }
+    let next = p.clone()
+    if next.kind == .Save {
+        if !plain_name(next.name) {
+            s.note = "Enter a file name."
+            return
+        }
+        let path = std.path.join(s.dir, next.name)
+        if is_folder(path) {
+            s.note = "That name belongs to a folder."
+            return
+        }
+        if taken(path) && next.replace != path {
+            s.note = "${next.name} already exists. Choose Replace to confirm."
+            next.replace = move path
+        } else {
+            next.paths.push(move path)
+        }
+    } else {
+        let here: Vec<str> = [s.dir.clone()]
+        let paths = if next.kind == .Folder && s.marks.is_empty() { move here } else { targets(s) }
+        for path in paths {
+            if taken(path) && is_folder(path) == (next.kind == .Folder) {
+                next.paths.push(path.clone())
+            }
+        }
+        if next.paths.is_empty() {
+            s.note = if next.kind == .Folder { "Select a folder." } else { "Select a file." }
+        }
+    }
+    s.picker = .Some(move next)
+}
+
+fn picker_finished(s: State) -> bool {
+    if s.picker is .Some(p) { return !p.paths.is_empty() }
+    false
+}
+
+/// NUL separators also support names containing newlines.
+fn picker_output(p: Picker) -> u8 needs { std.sys.Stdio } {
+    if p.paths.is_empty() { return 1 }
+    try {
+        if p.filters.active < p.filters.items.len() {
+            std.sys.Stdio.write_out("filter=${p.filters.active}\u{0}")?
+        }
+        for path in p.paths {
+            std.sys.Stdio.write_out("$path\u{0}")?
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 2
+    }
+}
+
+/// Advance over one UTF-8 character without creating a substring.
+fn picker_next_char(text: str, i: u64) -> u64 {
+    let next = i + 1
+    while next < text.len() && text.byte(next) & 0xc0u8 == 0x80u8 {
+        next += 1
+    }
+    next
+}
+
+/// Portal filename globs with literal text, '*' and '?'.
+fn picker_matches(name: str, pattern: str) -> bool {
+    let n: u64 = 0
+    let p: u64 = 0
+    let star: Option<u64> = .None
+    let retry: u64 = 0
+    while n < name.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            p += 1
+            star = .Some(p)
+            retry = n
+        } else if p < pattern.len() && pattern.byte(p) == '?' {
+            p += 1
+            n = picker_next_char(name, n)
+        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
+            p += 1
+            n += 1
+        } else if star is .Some(after) {
+            retry = picker_next_char(name, retry)
+            n = retry
+            p = after
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' {
+        p += 1
+    }
+    p == pattern.len()
+}
+
+fn picker_visible(pick: Option<Picker>, entry: Entry) -> bool {
+    if entry.dir { return true }
+    let .Some(p) = pick else { return true }
+    if p.kind == .Folder { return false }
+    if p.filters.active >= p.filters.items.len() { return true }
+    for pattern in p.filters.items[p.filters.active].patterns {
+        if picker_matches(entry.name, pattern) { return true }
+    }
+    false
+}
+
+fn picker_next_filter(mut s: State) needs { std.sys.Fs } {
+    let .Some(p) = s.picker else { return }
+    if p.filters.items.len() < 2 { return }
+    let next = p.clone()
+    next.filters.active = (next.filters.active + 1) % next.filters.items.len()
+    s.picker = .Some(move next)
+    s.marks = []
+    refilter(mut s, "")
+}

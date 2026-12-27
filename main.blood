@@ -67,12 +67,22 @@ pub fn main() -> u8 {
             let args = std.os.args()
             let home = std.sys.Env.var("HOME") ?? "/"
             let cwd = std.sys.Env.var("PWD") ?? home.clone()
-            let start = start_at(if args.len() > 0 { args[0].clone() } else { home.clone() }, cwd)
-            let state = State { places: find_places(home), pid: own_pid(), home: home.clone(), run_dir: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", cache: thumb_dir(home) }
+            let picker = picker_args(args)
+            let reveal = args.len() == 2 && args[0] == "--reveal"
+            let path = if picker.is_some() || reveal {
+                args[1].clone()
+            } else if args.is_empty() {
+                home.clone()
+            } else {
+                args[0].clone()
+            }
+            let start = if reveal { Pair { from: parent_of(path), to: leaf(path) } } else { start_at(path, cwd) }
+            let state = State { hidden: reveal && start.to.starts_with("."), picker: move picker, places: find_places(home), pid: own_pid(), home: home.clone(), run_dir: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", cache: thumb_dir(home) }
             enter(mut state, start.from.clone(), start.to.clone())
             if state.dir == "/" && state.entries.is_empty() {
                 enter(mut state, move home, "")
             }
+            let title = if state.picker is .Some(p) { "${p.title} - Artery" } else { "Artery" }
             let windows = ui.app.Runner.open<Win, Msg>()
             defer windows.close()
             windows.font(ui.FACE_USER, "JetBrainsMono Nerd Font")
@@ -81,7 +91,7 @@ pub fn main() -> u8 {
             let _ = find_drives(mut state)
             while windows.next(
                 mut state,
-                |_s, mut sh| sh.window(.Main, "Artery", 1100.0, 700.0),
+                |_s, mut sh| sh.window(.Main, title, 1100.0, 700.0),
                 |_w, s, mut v| draw(s, mut v),
                 |mut s, move msg, mut cmds| on(mut s, move msg, mut cmds),
             ) {
@@ -111,6 +121,7 @@ pub fn main() -> u8 {
                 }
                 windows.set_idle_wait_ms(if state.making.is_empty() { 1000 } else { 100 })
             }
+            if state.picker is .Some(p) { return picker_output(p) }
             0
         }
     }
@@ -126,7 +137,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     if s.job.is_some() && (was_idle || polled) {
         cmds.after(std.time.millis(200), .Poll)
     }
-    if quit {
+    if quit || picker_finished(s) {
         cmds.quit()
     }
     if before == .Browse && s.mode != .Browse {

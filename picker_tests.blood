@@ -1,0 +1,23 @@
+namespace artery
+
+test "picker globs match whole names and count unicode characters" {
+    assert picker_matches("report.txt", "*.txt")
+    assert !picker_matches("report.txt.bak", "*.txt")
+    assert picker_matches("été.md", "*?té.*")
+    assert picker_matches("café", "caf?")
+    assert !picker_matches("café", "caf??")
+    assert picker_matches("abaabc", "*ab*c")
+}
+
+test "a picker can save a new name but asks before replacing an existing file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/docs")?
+        std.sys.write_text("/docs/draft.txt", "old")?
+        let s = State { dir: "/docs", picker: .Some(Picker { kind: .Save, multi: false, title: "Save", accept: "Save", name: "draft.txt" }) }
+        picker_choose(mut s)
+        assert !picker_finished(s)
+        picker_choose(mut s)
+        assert picker_finished(s)
+        assert std.sys.Fs.read_text("/docs/draft.txt")? == "old"
+    }
+}

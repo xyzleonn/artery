@@ -3,6 +3,8 @@
 #   ./install.sh              build, then add the program and its app menu entry
 #   ./install.sh --default    also make it the file manager ("open folder", and Super+E in blood-dotfiles)
 #   ./install.sh --undefault  give that back to what you had before
+#   ./install.sh --desktop    also handle portal dialogs and Show in folder
+#   ./install.sh --no-desktop restore the previous portal and D-Bus settings
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 settings="$HOME/.config/rice/settings.json"
@@ -30,6 +32,20 @@ PY
     [ -z "$2" ] || xdg-mime default "$2" inode/directory
     command -v hyprctl >/dev/null && hyprctl reload >/dev/null 2>&1 || true
 }
+
+reload_desktop() {
+    systemctl --user daemon-reload
+    dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus.ReloadConfig >/dev/null
+    systemctl --user restart xdg-desktop-portal.service
+}
+
+if [ "${1:-}" = --no-desktop ]; then
+    systemctl --user stop artery-manager.service artery-portal.service 2>/dev/null || true
+    /usr/bin/python3 "$here/tools/desktop-config.py" restore
+    reload_desktop
+    exit 0
+fi
 
 if [ "${1:-}" = --undefault ]; then
     if [ ! -f "$previous" ]; then
@@ -72,7 +88,12 @@ MimeType=inode/directory;
 DESKTOP
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
 
-if [ "${1:-}" = --default ]; then
+if [ "${1:-}" = --desktop ]; then
+    install -m 644 "$here/tools/desktop.py" "$here/tools/desktop-config.py" "$lib"
+    /usr/bin/python3 "$lib/desktop-config.py" install
+    reload_desktop
+    echo "Artery now handles portal dialogs and Show in folder. Undo with: $here/install.sh --no-desktop"
+elif [ "${1:-}" = --default ]; then
     # The full path: Hyprland does not search ~/.local/bin, and the shell's menus run this
     # setting as one program name.
     if [ ! -f "$previous" ]; then

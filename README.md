@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/blood-0.0.23-dc1f3a?style=flat-square&labelColor=131211" alt="Blood 0.0.23">
   <img src="https://img.shields.io/badge/window-pkg%2Fui_%2B_wgpu-f2f0eb?style=flat-square&labelColor=131211" alt="pkg/ui and wgpu">
-  <img src="https://img.shields.io/badge/tests-29%2F29_passing-84e6ae?style=flat-square&labelColor=131211" alt="29 of 29 tests passing">
+  <img src="https://img.shields.io/badge/tests-31%2F31_passing-84e6ae?style=flat-square&labelColor=131211" alt="31 of 31 tests passing">
   <img src="https://img.shields.io/badge/lint-0_findings-dc1f3a?style=flat-square&labelColor=131211" alt="0 lint findings">
   <img src="https://img.shields.io/badge/platform-linux_wayland-a2a2a2?style=flat-square&labelColor=131211" alt="Linux, Wayland">
   <img src="https://img.shields.io/badge/license-MIT-9e9a94?style=flat-square&labelColor=131211" alt="MIT">
@@ -72,10 +72,14 @@ git clone https://github.com/xyzleonn/artery.git
 cd artery
 ./install.sh               # program, launcher and app menu entry
 ./install.sh --default     # also make it the file manager
-./install.sh --undefault   # give that back to what you had before
+./install.sh --undefault   # restore the previous folder handler
+./install.sh --desktop     # also handle Open/Save dialogs and Show in Folder
+./install.sh --no-desktop  # restore the previous desktop integration
 ```
 
 `--default` sets the handler for folders. With [blood-dotfiles](https://github.com/xyzleonn/blood-dotfiles) it also sets `Super+E` and the start menu.
+
+`--desktop` requires a systemd user session, Python GObject bindings, and `xdg-desktop-portal-gtk`. It enables Artery for dialogs that use the desktop portal, for Bloodline's folder picker, and for Show in Folder. Artery handles files, folders, multiple selection, save names, and simple filename filters. GTK handles requests with MIME filters, custom choices, and batch saves. Apps with their own dialog may still show it.
 
 The first build clones Blood v0.0.23 into `~/.cache/artery`, because `pkg/ui` only builds on Linux from inside Blood's own repository. It applies [`patches/`](patches/) there, which adds right and middle mouse buttons and drag and drop to Blood's Wayland code.
 
