@@ -13,12 +13,14 @@ test "moving in and out keeps the cursor on where you came from" {
         std.sys.write_text(std.path.join(t.path(), "b/inside.txt"), "x")?
         let s = State {}
         enter(mut s, t.path(), "")
+        assert here(s) == ""
+        update(mut s, .Step(1))
         assert here(s) == "a"
         update(mut s, .Step(1))
         assert here(s) == "b"
         assert s.preview.len() == 1
         update(mut s, .Open)
-        assert here(s) == "inside.txt"
+        assert leaf(s.dir) == "b" && here(s) == ""
         update(mut s, .Back)
         assert here(s) == "b"
         update(mut s, .Step(-9))
@@ -50,6 +52,7 @@ test "new folder and rename leave the cursor on the result" {
         let s = State {}
         enter(mut s, t.path(), "")
         update(mut s, .StartNew)
+        assert s.mode == .Rename && here(s) == "untitled folder"
         update(mut s, .Input("made"))
         update(mut s, .Submit)
         assert here(s) == "made" && s.mode == .Browse
@@ -69,7 +72,7 @@ test "back and forward walk through the visited folders" {
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "a"))?
         let s = State {}
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a")
         update(mut s, .Open)
         assert leaf(s.dir) == "a"
         update(mut s, .HistoryBack)
@@ -93,5 +96,103 @@ test "column titles sort, folders stay first" {
         assert s.entries[0].name == "z" && s.entries[1].name == "b"
         update(mut s, .SortBy(.Size))
         assert s.entries[1].name == "a"
+    }
+}
+
+test "ctrl and shift pick several, letting go of one keeps only that" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        for name in ["a", "b", "c", "d"] { std.sys.write_text(std.path.join(t.path(), name), "x")? }
+        let s = State {}
+        enter(mut s, t.path(), "")
+        update(mut s, .Pick(0, 1))
+        update(mut s, .MarkAt(2))
+        assert is_picked(s, 0) && !is_picked(s, 1) && is_picked(s, 2)
+        update(mut s, .MarkAt(0))
+        assert !is_picked(s, 0) && is_picked(s, 2)
+        update(mut s, .Pick(1, 1))
+        update(mut s, .PickTo(3))
+        assert !is_picked(s, 0) && is_picked(s, 1) && is_picked(s, 2) && is_picked(s, 3)
+        // A press keeps them all for a drag, the release sorts it out.
+        update(mut s, .Pick(2, 1))
+        assert s.marks.len() == 3
+        update(mut s, .Release(2))
+        assert is_picked(s, 2) && !is_picked(s, 1) && !is_picked(s, 3)
+        update(mut s, .Type('d'))
+        assert here(s) == "d"
+    }
+}
+
+test "a pulled frame selects what it touches" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        for name in ["a", "b", "c", "d"] { std.sys.write_text(std.path.join(t.path(), name), "x")? }
+        let s = State { wide: 1000.0, high: 640.0 }
+        enter(mut s, t.path(), "")
+        update(mut s, .BandFrom(300.0, 200.0, false))
+        update(mut s, .BandTo(100.0, 30.0))
+        assert !is_picked(s, 0) && is_picked(s, 1) && is_picked(s, 2) && is_picked(s, 3)
+        update(mut s, .BandTo(100.0, 80.0))
+        assert !is_picked(s, 1) && !is_picked(s, 2) && is_picked(s, 3)
+        update(mut s, .BandEnd)
+        assert s.band.is_none() && here(s) == "d"
+    }
+}
+
+test "folders open inside the list and show in columns" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
+        std.sys.write_text(std.path.join(t.path(), "d/in"), "x")?
+        let s = State { wide: 1000.0, high: 640.0 }
+        enter(mut s, t.path(), "d")
+        update(mut s, .Arrow(.Right, false))
+        assert s.shown.len() == 2 && s.entries[1].name == "d/in"
+        update(mut s, .Arrow(.Left, false))
+        assert s.shown.len() == 1
+        update(mut s, .Show(.Columns))
+        assert here(s) == "d" && s.columns.len() > 0 && s.columns[0].entries[s.columns[0].at].name == leaf(t.path())
+        update(mut s, .Arrow(.Right, false))
+        assert leaf(s.dir) == "d"
+        update(mut s, .Show(.List))
+        assert s.columns.is_empty()
+    }
+}
+
+test "a click beside the name field keeps the new name" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "z"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "a")
+        update(mut s, .StartRename)
+        update(mut s, .Input("m"))
+        update(mut s, .Pick(1, 1))
+        assert s.mode == .Browse && here(s) == "m" && s.entries.len() == 2
+        update(mut s, .Duplicate)
+        assert !s.note.is_empty() || s.job.is_some()
+    }
+}
+
+test "the look keeps the selection open but changes nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "b"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "a")
+        update(mut s, .ToggleQuick)
+        update(mut s, .Arrow(.Down, false))
+        assert s.quick && here(s) == "b"
+        update(mut s, .StartRename)
+        assert s.mode == .Browse
+        update(mut s, .Cancel)
+        assert !s.quick && here(s) == "b"
     }
 }

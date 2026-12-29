@@ -1,0 +1,221 @@
+namespace artery
+
+// Where everything is. Drawing and the mouse both ask here, so that they agree.
+
+@derive(std.Eq, Copy)
+pub enum Layout {
+    List
+    Icons
+    Columns
+    Gallery
+}
+
+pub const SIDE: f32 = 200.0
+pub const BAR: f32 = 52.0
+const TABS: f32 = 32.0
+const SCOPE: f32 = 34.0
+const HEAD: f32 = 26.0
+const FOOT: f32 = 26.0
+const PICK: f32 = 54.0
+const PANE: f32 = 260.0
+/// Height of a row in lists, and of a sidebar entry.
+pub const LINE: f32 = 24.0
+pub const COLUMN: f32 = 220.0
+const CELL_W: f32 = 116.0
+const CELL_H: f32 = 122.0
+const STRIP: f32 = 96.0
+const SLOT: f32 = 84.0
+
+/// The part of the window that holds the entries, and how they are laid out in it.
+@derive(Copy)
+pub struct Geo {
+    pub left: f32,
+    pub top: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Width of the preview on the right, or 0.
+    pub pane: f32,
+    /// Entries beside each other.
+    pub cols: u64,
+    pub cell_w: f32,
+    pub cell_h: f32,
+    /// Whole lines that fit.
+    pub rows: u64,
+    /// Columns of folders above the shown one (column view).
+    pub above: u64,
+}
+
+fn searching(s: State) -> bool {
+    s.picker.is_none() && (s.mode == .Filter || s.mode == .Find || !s.find.is_empty())
+}
+
+fn whole(x: f32) -> u64 {
+    if x < 1.0 { 1 } else { x.to_u64() }
+}
+
+pub fn geo(s: State, wide: f32, high: f32) -> Geo {
+    let left: f32 = if wide >= 640.0 { SIDE } else { 0.0 }
+    let top = BAR
+        + (if s.tabs.len() > 1 && s.picker.is_none() { TABS } else { 0.0 })
+        + (if searching(s) { SCOPE } else { 0.0 })
+        + (if s.layout == .List { HEAD } else { 0.0 })
+    let below = FOOT * 2.0 + (if s.picker.is_some() { PICK } else { 0.0 })
+    let pane: f32 = if s.pane && wide >= 900.0 && (s.layout == .List || s.layout == .Icons) { PANE } else { 0.0 }
+    let w = std.num.max(wide - left - pane, 1.0)
+    let h = std.num.max(high - top - below, 1.0)
+    let g = Geo { left, top, w, h, pane, cols: 1, cell_w: w, cell_h: LINE, rows: whole(h / LINE), above: 0 }
+    match s.layout {
+        .List => g,
+        .Icons => {
+            let cols = whole((w - 16.0) / CELL_W)
+            Geo { cols, cell_w: (w - 16.0) / cols.to_f32(), cell_h: CELL_H, rows: whole((h - 8.0) / CELL_H), ..g }
+        }
+        .Columns => {
+            // The chosen entry's column keeps at least as much room as the others.
+            let fit = whole(w / COLUMN)
+            Geo { cell_w: COLUMN, above: if fit > 2 { std.num.min(fit - 2, s.columns.len()) } else { 0 }, ..g }
+        }
+        .Gallery => Geo { cell_w: SLOT, cell_h: STRIP, rows: whole(w / SLOT), ..g }
+    }
+}
+
+/// The place of the entry at `at`, seen from the top left corner of the content.
+pub fn cell(g: Geo, layout: Layout, at: u64, scroll: u64) -> ui.Rect {
+    let line = (at / g.cols).to_f32() - scroll.to_f32()
+    match layout {
+        .List => ui.Rect.new(0.0, line * LINE, g.w, LINE),
+        .Icons => ui.Rect.new(8.0 + (at % g.cols).to_f32() * g.cell_w, 8.0 + line * g.cell_h, g.cell_w, g.cell_h),
+        .Columns => ui.Rect.new(g.above.to_f32() * COLUMN, line * LINE, COLUMN, LINE),
+        .Gallery => ui.Rect.new(line * SLOT, g.h - STRIP, SLOT, STRIP),
+    }
+}
+
+/// How many lines `len` entries take.
+pub fn lines_for(g: Geo, len: u64) -> u64 {
+    (len + g.cols - 1) / g.cols
+}
+
+/// Keeps `scroll` within bounds and ensures `sel` is visible.
+pub fn clamp_scroll(scroll: u64, sel: u64, len: u64, rows: u64) -> u64 {
+    if len <= rows || rows == 0 { return 0 }
+    let next = std.num.min(scroll, len - rows)
+    if sel < next {
+        sel
+    } else if sel >= next + rows {
+        sel - rows + 1
+    } else {
+        next
+    }
+}
+
+/// The first row to draw, so that `at` stays in the middle of `rows` rows.
+pub fn first_row(at: u64, len: u64, rows: u64) -> u64 {
+    if len <= rows || at < rows / 2 { return 0 }
+    std.num.min(at - rows / 2, len - rows)
+}
+
+/// The entries that are on screen, as `first..end`.
+pub fn visible(s: State) -> (u64, u64) {
+    let g = geo(s, s.wide, s.high)
+    let first = std.num.min(s.scroll * g.cols, s.shown.len())
+    // One line more: the last one may be cut off.
+    (first, std.num.min(first + (g.rows + 1) * g.cols, s.shown.len()))
+}
+
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+fn small(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// Below 0 when `a` comes first: ignores case, and "file 2" comes before "file 10".
+pub fn natural(a: str, b: str) -> i64 {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        if digit(a.byte(i)) && digit(b.byte(j)) {
+            while i < a.len() && a.byte(i) == '0' { i += 1 }
+            while j < b.len() && b.byte(j) == '0' { j += 1 }
+            let from_a = i
+            let from_b = j
+            while i < a.len() && digit(a.byte(i)) { i += 1 }
+            while j < b.len() && digit(b.byte(j)) { j += 1 }
+            if i - from_a != j - from_b { return if i - from_a < j - from_b { -1 } else { 1 } }
+            for k in 0..i - from_a {
+                let x = a.byte(from_a + k)
+                let y = b.byte(from_b + k)
+                if x != y { return if x < y { -1 } else { 1 } }
+            }
+            continue
+        }
+        let x = small(a.byte(i))
+        let y = small(b.byte(j))
+        if x != y { return if x < y { -1 } else { 1 } }
+        i += 1
+        j += 1
+    }
+    let left_a = a.len() - i
+    let left_b = b.len() - j
+    if left_a != left_b { return if left_a < left_b { -1 } else { 1 } }
+    // The same but for case or zeros: any fixed order will do.
+    if a == b { 0 } else if a < b { -1 } else { 1 }
+}
+
+/// What comes after the last dot, in lower case.
+pub fn ending(name: str) -> str {
+    let short = leaf(name)
+    let parts = short.split(".")
+    if parts.len() < 2 || (parts.len() == 2 && parts[0].is_empty()) { "" } else { lower(parts[parts.len() - 1]) }
+}
+
+/// The kind of an entry in words.
+pub fn kind_of(e: Entry) -> str {
+    if e.dir { return "Folder" }
+    let end = ending(e.name)
+    if end.is_empty() { return "Document" }
+    match end {
+        "jpg" | "jpeg" => "JPEG image",
+        "png" => "PNG image",
+        "gif" => "GIF image",
+        "webp" => "WebP image",
+        "svg" => "SVG image",
+        "mp4" => "MPEG-4 movie",
+        "mkv" => "Matroska movie",
+        "mov" => "QuickTime movie",
+        "webm" => "WebM movie",
+        "mp3" => "MP3 audio",
+        "flac" => "FLAC audio",
+        "wav" => "Waveform audio",
+        "txt" | "log" => "Plain text",
+        "md" => "Markdown",
+        "pdf" => "PDF document",
+        "zip" => "ZIP archive",
+        "sh" => "Shell script",
+        "html" => "HTML document",
+        "desktop" => "Desktop entry",
+        _ => "${upper(end)} file",
+    }
+}
+
+fn upper(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        out.push_byte(if b >= 'a' && b <= 'z' { b - 32 } else { b })
+    }
+    try { out.to_str()? } catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// "2026-12-26 14:05" as "Today at 14:05", "Yesterday at 14:05" or "26 Dec 2026 at 14:05".
+pub fn friendly(stamp: str, today: str, yesterday: str) -> str {
+    if stamp.len() != 16 { return "--" }
+    let day = stamp[0..10]
+    let time = stamp[11..16]
+    if day == today { return "Today at $time" }
+    if day == yesterday { return "Yesterday at $time" }
+    let month: u64 = (stamp.byte(5) - '0').to_u64() * 10 + (stamp.byte(6) - '0').to_u64()
+    let from: u64 = if stamp.byte(8) == '0' { 9 } else { 8 }
+    "${stamp[from..10]} ${MONTHS[(month + 11) % 12]} ${stamp[0..4]} at $time"
+}

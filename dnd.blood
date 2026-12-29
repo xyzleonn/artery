@@ -1,7 +1,8 @@
 namespace artery
 
 // Drag and drop. The window's C code starts drags and receives drops (patches/); the two
-// sides talk through small files: artery-<pid>.drag and artery-<pid>.drop.
+// sides talk through small files: artery-<pid>.drag, artery-<pid>.drop, and artery-<pid>.over while
+// something is dragged over the window.
 
 /// A `file://` address for a path.
 pub fn file_uri(path: str) -> str {
@@ -45,10 +46,19 @@ fn offer_drag(mut s: State) needs { std.sys.Fs } {
     }
 }
 
+/// A frame is pulled now, not what was pressed before.
+fn forget_drag(s: State) needs { std.sys.Fs } {
+    if s.pid.is_empty() { return }
+    let file = exchange(s, "drag")
+    if taken(file) {
+        let _: bool = try { std.sys.Fs.remove(file)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 /// Removes temporary drag files on exit.
 pub fn clear_drag_files(s: State) needs { std.sys.Fs } {
     if s.pid.is_empty() { return }
-    for ending in ["drag", "drag.part", "drop", "drop.part"] {
+    for ending in ["drag", "drag.part", "drop", "drop.part", "over"] {
         let f = exchange(s, ending)
         if taken(f) {
             let _: bool = try { std.sys.Fs.remove(f)?; true } catch { std.sys.IoError { .. } => false }
@@ -56,9 +66,17 @@ pub fn clear_drag_files(s: State) needs { std.sys.Fs } {
     }
 }
 
+/// Notices when a drag comes over the window or leaves it. True when that changed.
+pub fn watch_drag(mut s: State) -> bool needs { std.sys.Fs } {
+    let now = !s.pid.is_empty() && taken(exchange(s, "over"))
+    if now == s.dragging { return false }
+    s.dragging = now
+    true
+}
+
 /// Carries out a drop, if one has arrived. Our own drags move, other programs' copy.
 /// Files land in the folder under the pointer, else in the shown one.
-pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if s.pid.is_empty() { return false }
     let file = exchange(s, "drop")
     if !taken(file) { return false }

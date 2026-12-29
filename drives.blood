@@ -60,7 +60,7 @@ fn udisks(move args: Vec<str>) -> bool needs { std.sys.Process } {
     }
 }
 
-fn open_drive(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
+fn open_drive(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if i >= s.drives.len() { return }
     let dev = s.drives[i].dev.clone()
     let name = s.drives[i].name.clone()
@@ -79,7 +79,7 @@ fn open_drive(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
-fn eject(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
+fn eject(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if i >= s.drives.len() || s.drives[i].at.is_empty() || busy(mut s) { return }
     let dev = s.drives[i].dev.clone()
     let name = s.drives[i].name.clone()
@@ -99,7 +99,7 @@ fn eject(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// Ejects the drive that the shown folder is on.
-fn eject_here(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+fn eject_here(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     for i in 0..s.drives.len() {
         let at = s.drives[i].at.clone()
         if !at.is_empty() && (s.dir == at || s.dir.starts_with("$at/")) {

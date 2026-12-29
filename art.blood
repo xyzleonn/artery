@@ -1,0 +1,168 @@
+namespace artery
+
+// Folders, documents and line icons. Everything is drawn, so it is sharp at any size.
+
+const PEN: f32 = 1.75
+
+@derive(Copy)
+struct Pen {
+    k: f32,
+    ink: ui.Color,
+}
+
+fn Pen.at(p: Pen, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * p.k, y * p.k) }
+
+fn Pen.style(p: Pen) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: PEN * p.k, ink: p.ink, caps: ui.CAP_ROUND }
+}
+
+fn Pen.shape(p: Pen, kind: str, n: Vec<f32>, mut c: ui.canvas.Ctx) {
+    let i: u64 = 2
+    if kind == "P" {
+        while i + 1 < n.len() {
+            c.line(p.at(n[i - 2], n[i - 1]), p.at(n[i], n[i + 1]), p.style())
+            i += 2
+        }
+    } else {
+        while i + 5 < n.len() {
+            c.cubic_bezier(p.at(n[i - 2], n[i - 1]), p.at(n[i], n[i + 1]), p.at(n[i + 2], n[i + 3]), p.at(n[i + 4], n[i + 5]), p.style())
+            i += 6
+        }
+    }
+}
+
+/// Draws the line icon `name` in a square of `side` points.
+fn icon(mut v: ui.View<Msg>, key: str, name: str, side: f32, ink: ui.Color) {
+    let shapes = icon_shapes(name)
+    let pen = Pen { k: side / 24.0, ink }
+    v.canvas_static(key, ui.Size { w: side, h: side }) { c =>
+        for shape in shapes.split(";") {
+            let kind = ""
+            let numbers: Vec<f32> = []
+            for word in shape.split(" ") {
+                if word.is_empty() { continue }
+                if kind.is_empty() {
+                    kind = word.clone()
+                } else {
+                    numbers.push((std.num.parse_f64(word) catch { std.Malformed { .. } => 0.0 }).to_f32())
+                }
+            }
+            pen.shape(kind, numbers, mut c)
+        }
+    }
+}
+
+/// A box inside a stack, `x` and `y` from its top left corner.
+fn plate(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.Style) {
+    let paint = v.style(style)
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.row("p", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: paint }) { mut _v => }
+    }
+}
+
+/// A gray folder in a square of `side` points.
+fn folder_art(mut v: ui.View<Msg>, key: str, side: f32) {
+    let k = side / 64.0
+    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+        plate(mut v, "tab", ui.Rect.new(4.0 * k, 9.0 * k, 26.0 * k, 16.0 * k), ui.Style { bg: .Some(ink(0x6e6e6e)), radius: 5.0 * k })
+        plate(mut v, "back", ui.Rect.new(4.0 * k, 14.0 * k, 56.0 * k, 38.0 * k), ui.Style { bg: .Some(ink(0x6e6e6e)), radius: 5.0 * k })
+        plate(mut v, "front", ui.Rect.new(4.0 * k, 20.0 * k, 56.0 * k, 34.0 * k), ui.Style {
+            bg: .Some(ink(0xa8a8a8)),
+            radius: 5.0 * k,
+        })
+    }
+}
+
+/// The line icon that stands for the kind of a file.
+fn sign_of(name: str) -> str {
+    if archive_stem(name) is .Some(_) { return "archive" }
+    match ending(name) {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "image",
+        "mp4" | "mkv" | "webm" | "mov" | "avi" => "film",
+        "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" => "music",
+        "pdf" | "epub" => "book",
+        "blood" | "rs" | "py" | "js" | "ts" | "c" | "h" | "cpp" | "go" | "lua" | "sh" | "html" | "css" | "json" | "toml" => "code",
+        _ => "",
+    }
+}
+
+/// A white page; large ones say what is on it.
+fn document_art(mut v: ui.View<Msg>, key: str, name: str, side: f32) {
+    let k = side / 64.0
+    let sign = sign_of(name)
+    let end = upper(ending(name))
+    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+        plate(mut v, "page", ui.Rect.new(11.0 * k, 4.0 * k, 42.0 * k, 56.0 * k), ui.Style { bg: .Some(ink(0xf5f5f5)), border: .Some(ink(0xc2c2c2)), border_w: std.num.max(k * 0.5, 0.5), radius: 4.0 * k })
+        if side < 30.0 {
+            if !sign.is_empty() {
+                v.col("sign", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => icon(mut v, "i", sign, side * 0.5, ink(0x6e6e6e)) }
+            }
+            return
+        }
+        v.col("on", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 3.0 * k }) { mut v =>
+            if !sign.is_empty() { icon(mut v, "i", sign, 22.0 * k, ink(0x6e6e6e)) }
+            if !end.is_empty() && end.len() <= 5 {
+                let label = v.style(ui.Style { color: .Some(ink(0x6e6e6e)), font: bold(9.0 * k), text_align: .Some(.Center) })
+                v.text_box("end", end, .Fixed { pt: 42.0 * k }, .Fixed { pt: 11.0 * k }, label)
+            }
+        }
+    }
+}
+
+/// The largest size with the picture's shape inside `w` by `h`; never larger than the picture.
+fn fit(p: Picture, w: f32, h: f32) -> ui.Size {
+    let scale = std.num.min(std.num.min(w / p.w, h / p.h), 1.0)
+    ui.Size { w: p.w * scale, h: p.h * scale }
+}
+
+/// The small copy of `name` in the shown folder, if it is loaded.
+fn picture_of(s: State, name: str, size: u64) -> Option<Picture> {
+    if s.pictures.is_empty() || !has_picture(name) { return .None }
+    let from = std.path.join(s.dir, name)
+    for w in s.wanted {
+        if w.size == size && w.from == from { return s.pictures.lookup(w.file) }
+    }
+    .None
+}
+
+/// What an entry looks like: its own picture, a folder or a page.
+fn entry_art(mut v: ui.View<Msg>, key: str, s: State, e: Entry, side: f32, size: u64) {
+    if e.dir {
+        folder_art(mut v, key, side)
+        return
+    }
+    if picture_of(s, e.name, size) is .Some(p) {
+        let frame = v.style(ui.Style { radius: if side > 40.0 { 4.0 } else { 2.0 } })
+        v.col(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
+            v.image_styled("pic", fit(p, side, side), p.id, frame)
+        }
+        return
+    }
+    document_art(mut v, key, e.name, side)
+}
+
+/// `text` as wide as `room` at most; the middle goes first, so that the ending stays.
+fn squeeze(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32) -> str {
+    let wide = v.measure_text(text, font)
+    if wide <= room || text.len() < 4 { return text.clone() }
+    let keep = (text.len().to_f32() * (room / wide) * 0.94).to_u64()
+    if keep < 4 { return text.clone() }
+    let tail = std.num.min((keep - 1) * 2 / 5, text.len())
+    let head = text.floor_char_boundary(keep - 1 - tail)
+    let from = text.floor_char_boundary(text.len() - tail)
+    "${text[0..head]}\u{2026}${text[from..text.len()]}"
+}
+
+/// A name on up to two lines, the second one shortened.
+fn two_lines(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32) -> (str, str) {
+    let wide = v.measure_text(text, font)
+    if wide <= room || text.len() < 4 { return (text.clone(), "") }
+    let most = text.floor_char_boundary((text.len().to_f32() * (room / wide) * 0.96).to_u64())
+    let cut = most
+    // Break after a word if one ends in the second half of the line.
+    for i in most / 2..most {
+        let b = text.byte(i)
+        if b == ' ' || b == '-' || b == '_' || b == '.' { cut = i + 1 }
+    }
+    (text[0..cut].trim().clone(), squeeze(mut v, text[cut..text.len()].trim().clone(), font, room))
+}

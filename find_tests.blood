@@ -47,7 +47,7 @@ test "a search below the folder finds, acts and leaves" {
         // Renaming goes to the folder of the result.
         update(mut s, .Last)
         update(mut s, .StartRename)
-        assert leaf(s.dir) == "deep" && s.input == "Note.txt" && s.find.is_empty()
+        assert leaf(s.dir) == "deep" && s.edit.value == "Note.txt" && s.find.is_empty()
         update(mut s, .Cancel)
         update(mut s, .HistoryBack)
         assert s.dir == t.path()
@@ -56,6 +56,7 @@ test "a search below the folder finds, acts and leaves" {
         update(mut s, .Input("note"))
         update(mut s, .Submit)
         assert s.shown.len() == 2
+        update(mut s, .First)
         update(mut s, .Copy)
         update(mut s, .Cancel)
         assert s.find.is_empty() && s.shown.len() == 3 && s.clip.len() == 1
@@ -72,6 +73,5 @@ test "the menu turns into the list of apps" {
     let s = State { apps: [App { name: "Zed", entry: "/x/zed.desktop" }] }
     let items = menu_items(s)
     assert items.len() == 1
-    let (name, _key, msg) = items[0].clone()
-    assert name == "Zed" && msg is .Launch(_)
+    assert items[0].name == "Zed" && items[0].msg is .Some(.Launch(_))
 }

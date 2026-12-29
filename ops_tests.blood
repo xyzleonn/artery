@@ -15,7 +15,7 @@ test "copy keeps both, never writes over, and names with spaces and quotes survi
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a 'x' $$y.txt"), "one")?
         let s = State { run_dir: t.path(), wait: true }
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a 'x' $$y.txt")
         update(mut s, .Copy)
         update(mut s, .Paste)
         assert s.job.is_none()
@@ -34,8 +34,7 @@ test "cut and paste moves marked entries into a folder" {
         std.sys.write_text(std.path.join(t.path(), "into/a"), "old")?
         let s = State { run_dir: t.path(), wait: true }
         enter(mut s, t.path(), "a")
-        update(mut s, .Mark(1))
-        update(mut s, .Mark(1))
+        update(mut s, .Extend(1))
         assert s.marks.len() == 2
         update(mut s, .Cut)
         enter(mut s, std.path.join(t.path(), "into"), "")
@@ -55,7 +54,7 @@ test "a folder cannot be pasted into itself" {
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
         let s = State { run_dir: t.path(), wait: true }
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "d")
         update(mut s, .Copy)
         update(mut s, .Open)
         update(mut s, .Paste)
@@ -70,7 +69,7 @@ test "a background job is picked up when it has finished" {
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State { run_dir: t.path() }
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a")
         update(mut s, .Copy)
         update(mut s, .Paste)
         for _i in 0..300 {
@@ -88,7 +87,7 @@ test "undo takes back a rename" {
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State {}
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a")
         update(mut s, .StartRename)
         update(mut s, .Input("b"))
         update(mut s, .Submit)
@@ -103,7 +102,7 @@ test "tabs keep their own folder" {
         defer t.close_quiet()
         std.sys.Fs.create_dir(std.path.join(t.path(), "d"))?
         let s = State {}
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "d")
         update(mut s, .NewTab)
         update(mut s, .Open)
         update(mut s, .NextTab)

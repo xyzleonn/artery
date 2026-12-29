@@ -1,0 +1,148 @@
+namespace artery
+
+// The menus: right-click, sorting, and the button with the three dots.
+
+const ITEM: f32 = 22.0
+const SPLIT: f32 = 9.0
+const MENU: f32 = 260.0
+
+/// A line of a menu. Without a message it is the hairline between two groups.
+pub struct Item {
+    pub name: str = "",
+    pub keys: str = "",
+    pub msg: Option<Msg> = Option.None,
+    /// Has a check mark in front.
+    pub on: bool = false,
+}
+
+fn item(name: str, keys: str, move msg: Msg) -> Item {
+    Item { name: name.clone(), keys: keys.clone(), msg: .Some(move msg) }
+}
+
+fn checked(name: str, on: bool, keys: str, move msg: Msg) -> Item {
+    Item { name: name.clone(), keys: keys.clone(), msg: .Some(move msg), on }
+}
+
+/// What the open menu offers.
+pub fn menu_items(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if !s.apps.is_empty() {
+        for app in s.apps { out.push(item(app.name, "", .Launch(app.entry.clone()))) }
+        return out
+    }
+    match s.menu_kind {
+        .Sort => {
+            for (name, by) in [("Name", Sort.Name), ("Kind", Sort.Kind), ("Date Modified", Sort.Changed), ("Size", Sort.Size)] {
+                out.push(checked(name, s.sort == by, "", .SortBy(by)))
+            }
+            out.push(Item {})
+            out.push(checked("Reverse Order", s.reversed, "", .Reverse))
+            out.push(checked("Folders on Top", !s.mixed, "", .ToggleMixed))
+        }
+        .Side(i) => {
+            out.push(item("Open", "", .Bookmark(i)))
+            out.push(item("Remove from Sidebar", "", .Unpin(i)))
+        }
+        .More => {
+            out.push(item("New Folder", "Ctrl+Shift+N", .StartNew))
+            out.push(item("New Tab", "Ctrl+T", .NewTab))
+            out.push(item("New Window", "Ctrl+N", .NewWindow))
+            out.push(Item {})
+            out.push(checked("Show Hidden Files", s.hidden, "Ctrl+H", .ToggleHidden))
+            out.push(checked("Show Preview", s.pane, "Ctrl+Shift+P", .TogglePane))
+            out.push(Item {})
+            out.push(item("Go to Folder\u{2026}", "Ctrl+Shift+G", .StartLocation))
+            out.push(item("Open Terminal Here", "", .Terminal))
+            out.push(item("Undo", "Ctrl+Z", .Undo))
+            out.push(Item {})
+            out.push(item("Keyboard Shortcuts", "F1", .ToggleHelp))
+        }
+        .Here => {
+            out.push(item("New Folder", "Ctrl+Shift+N", .StartNew))
+            if !s.clip.is_empty() { out.push(item("Paste ${count(s.clip.len())}", "Ctrl+V", .Paste)) }
+            out.push(Item {})
+            out.push(item("Open Terminal Here", "", .Terminal))
+            out.push(item("Add to Sidebar", "Ctrl+Alt+T", .AddToSidebar))
+            out.push(item("Copy Path", "", .CopyPath))
+            out.push(Item {})
+            out.push(checked("Show Hidden Files", s.hidden, "Ctrl+H", .ToggleHidden))
+            out.push(checked("Show Preview", s.pane, "Ctrl+Shift+P", .TogglePane))
+        }
+        .Entry => entry_items(s, mut out),
+    }
+    out
+}
+
+fn entry_items(s: State, mut out: Vec<Item>) {
+    let .Some(i) = current(s) else { return }
+    let dir = s.entries[i].dir
+    let more = s.marks.len() > 1
+    let name = leaf(s.entries[i].name)
+    out.push(item("Open", "Ctrl+O", .Open))
+    if !dir && !more {
+        out.push(item("Open With\u{2026}", "", .OpenWith))
+        out.push(item("Open in Iris", "", .Preview))
+    }
+    if !s.find.is_empty() { out.push(item("Show in Enclosing Folder", "", .ShowInFolder)) }
+    out.push(Item {})
+    out.push(item("Move to Trash", "Ctrl+\u{232b}", .Trash))
+    out.push(Item {})
+    if !more {
+        out.push(item("Get Info", "Ctrl+I", .ToggleProps))
+        out.push(item("Rename", "Enter", .StartRename))
+    }
+    out.push(item(if more { "Compress ${count(s.marks.len())}" } else { "Compress \u{201c}${brief(name)}\u{201d}" }, "", .Compress))
+    if !more && !dir && archive_stem(name) is .Some(_) { out.push(item("Extract Here", "", .Extract)) }
+    out.push(item("Duplicate", "Ctrl+D", .Duplicate))
+    if !more { out.push(item("Quick Look", "Space", .ToggleQuick)) }
+    out.push(Item {})
+    out.push(item("Copy", "Ctrl+C", .Copy))
+    out.push(item("Cut", "Ctrl+X", .Cut))
+    if !s.clip.is_empty() { out.push(item("Paste ${count(s.clip.len())}", "Ctrl+V", .Paste)) }
+    if !more { out.push(item("Copy Path", "", .CopyPath)) }
+    if dir && !more {
+        out.push(Item {})
+        let here = std.path.join(s.dir, s.entries[i].name)
+        let known = for b in s.bookmarks { if b.path == here { break true } } else { false }
+        out.push(item(if known { "Remove from Sidebar" } else { "Add to Sidebar" }, "Ctrl+Alt+T", .AddToSidebar))
+    }
+}
+
+/// A name short enough for a menu.
+fn brief(name: str) -> str {
+    if name.len() <= 18 { return name.clone() }
+    "${name[0..name.floor_char_boundary(17)]}\u{2026}"
+}
+
+fn menu(mut v: ui.View<Msg>, s: State, at: Spot, look: Look) {
+    let items = menu_items(s)
+    let tall: f32 = 12.0
+    for i in items { tall += if i.msg.is_some() { ITEM } else { SPLIT } }
+    let room = v.vp()
+    let x = std.num.max(4.0, std.num.min(at.x, room.w - MENU - 8.0))
+    let y = std.num.max(4.0, std.num.min(at.y, room.h - tall - 8.0))
+    let paper = v.style(ui.Style { bg: .Some(ink(RAISED)), border_w: 2.0, border: .Some(light(HAIR)), radius: ROUND_MENU, overlay: true })
+    let reveal = v.style(ui.Style { fade_enter: true, transition: .Curve(FAST) })
+    let line = v.style(ui.Style { hover_bg: .Some(light(PICKED)), radius: SOFT })
+    let name_ink = v.style(ui.Style { color: .Some(ink(TEXT)), font: font(13.0), text_align: .Some(.Left) })
+    let key_ink = v.style(ui.Style { color: .Some(light(0.6)), font: font(12.0), text_align: .Some(.Right) })
+    v.col("menu-layer", ui.Box { h: .Fill, style: reveal, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.col("menu", ui.Box { w: .Fixed { pt: MENU }, pad: ui.Insets.xy(6.0, 6.0), style: paper }) { mut v =>
+            for i in 0..items.len() {
+                if items[i].msg is .Some(msg) {
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: ITEM }, align: .Center, pad: sides(4.0, 8.0), style: line }) { mut v =>
+                        v.on_click(msg.clone())
+                        v.row("check", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: ITEM }, align: .Center }) { mut v =>
+                            if items[i].on { icon(mut v, "i", "check", 12.0, ink(TEXT)) }
+                        }
+                        v.text_box("name", items[i].name, .Fill, .Fixed { pt: 18.0 }, name_ink)
+                        if !items[i].keys.is_empty() { v.text("key", items[i].keys, key_ink) }
+                    }
+                } else {
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: SPLIT }, align: .Center, pad: sides(8.0, 8.0) }) { mut v => rule(mut v, "r", look) }
+                }
+            }
+        }
+    }
+    v.on_input { move ev => if ev.kind is .Down { .. } { .Send(.CloseMenu) } else if ev.kind is .Wheel { .. } { .Take } else { .Pass } }
+}

@@ -27,7 +27,7 @@ pub fn read_hits(printed: str) -> Vec<Entry> {
 }
 
 /// Lists everything below the shown folder whose name contains `needle`.
-fn find_below(mut s: State, move needle: str, name: str) needs { std.sys.Fs, std.sys.Process } {
+fn find_below(mut s: State, move needle: str, name: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     s.mode = .Browse
     s.input = ""
     if needle.is_empty() { return }
@@ -43,10 +43,10 @@ fn find_below(mut s: State, move needle: str, name: str) needs { std.sys.Fs, std
         if !e.dir && is_folder(std.path.join(s.dir, e.name)) { e.dir = true }
     }
     let measured = measure(s.dir, hits)
-    s.entries = arrange(measured, s.sort, s.reversed)
+    s.entries = arrange(measured, order_of(s))
     s.find = move needle
     s.marks = []
-    s.sel = 0
+    s.sel = NONE
     s.scroll = 0
     refilter(mut s, name)
     s.note = if s.entries.len() >= MOST_HITS { "only the first $MOST_HITS" } else { "" }
@@ -77,7 +77,7 @@ fn open_with(mut s: State, at: Spot) needs { std.sys.Process } {
         return
     }
     s.menu = .Some(at)
-    s.menu_on_entry = true
+    s.menu_kind = .Entry
 }
 
 /// The shell command of a desktop entry that wants a terminal, with the file as its first argument.

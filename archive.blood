@@ -16,7 +16,7 @@ pub fn archive_stem(name: str) -> Option<str> {
 }
 
 /// Unpacks the archive under the cursor into a new folder next to it.
-fn extract_here(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+fn extract_here(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if busy(mut s) { return }
     let name = current_name(s)
     let .Some(stem) = archive_stem(name) else {
@@ -28,7 +28,7 @@ fn extract_here(mut s: State) needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// Packs the marked entries, or the one under the cursor, into a zip file.
-fn compress(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+fn compress(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if busy(mut s) { return }
     let picked = targets(s)
     if picked.is_empty() { return }
@@ -56,7 +56,7 @@ pub fn local_path(info: str) -> Option<str> {
 }
 
 /// Opens what was typed into the location bar.
-fn go_to(mut s: State, typed: str) needs { std.sys.Fs, std.sys.Process } {
+fn go_to(mut s: State, typed: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if typed.contains("://") && !typed.starts_with("file://") {
         // No terminal to type a password into: keys or saved passwords only.
         let found = output("sh", ["-c", "gio mount \"$$1\" </dev/null >/dev/null 2>&1; LC_ALL=C gio info \"$$1\"", "sh", typed.clone()])

@@ -1,12 +1,5 @@
 namespace artery
 
-test "the cursor stays in view" {
-    assert first_row(0, 100, 10) == 0
-    assert first_row(50, 100, 10) == 45
-    assert first_row(99, 100, 10) == 90
-    assert first_row(3, 4, 10) == 0
-}
-
 test "keys drive the window" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("artery")?
@@ -22,8 +15,9 @@ test "keys drive the window" {
             update(mut s, move m)
             c
         }
-        assert s.sel == 1
-        w.input_with(mut s, .Key { key: .Enter }, draw) { mut s, move m, move c =>
+        assert s.sel == 0
+        update(mut s, .Step(1))
+        w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
@@ -49,13 +43,13 @@ test "shortcuts open a field that takes the typing" {
             on(mut s, move m, mut c)
             c
         }
-        assert s.mode == .NewFolder
+        assert s.mode == .Rename
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         w.input_with(mut s, .Commit { text: "made" }, draw) { mut s, move m, move c =>
             on(mut s, move m, mut c)
             c
         }
-        assert s.input == "made"
+        assert s.edit.value == "made"
         w.input_with(mut s, .Key { key: .Enter }, draw) { mut s, move m, move c =>
             on(mut s, move m, mut c)
             c
@@ -70,7 +64,7 @@ test "copy and paste work from the keyboard" {
         defer t.close_quiet()
         std.sys.write_text(std.path.join(t.path(), "a"), "x")?
         let s = State { run_dir: t.path(), wait: true }
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a")
         let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
         let sh = ui.FakeShell {}
         let chords: Vec<u32> = ['c', 'v']
@@ -93,23 +87,23 @@ test "right-click opens a menu and a choice closes it" {
         let s = State {}
         enter(mut s, t.path(), "")
         update(mut s, .Context(0, 100.0, 100.0))
-        assert s.menu.is_some() && s.menu_on_entry && menu_items(s).len() == 15
+        assert s.menu.is_some() && s.menu_kind == .Entry && menu_items(s).len() == 15
         let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        // The fourth entry of the menu is "copy" (after "open", "open with" and "preview").
-        w.input_with(mut s, .Down { x: 130.0, y: 190.0 }, draw) { mut s, move m, move c =>
+        // "Copy" starts the fourth group.
+        w.input_with(mut s, .Down { x: 130.0, y: 342.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
-        w.input_with(mut s, .Up { x: 130.0, y: 190.0 }, draw) { mut s, move m, move c =>
+        w.input_with(mut s, .Up { x: 130.0, y: 342.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
         assert s.menu.is_none() && s.clip.len() == 1
         // Right-clicking empty space omits entry actions.
         update(mut s, .ContextHere(100.0, 100.0))
-        assert s.menu.is_some() && !s.menu_on_entry && menu_items(s).len() == 6
+        assert s.menu.is_some() && s.menu_kind == .Here && menu_items(s).len() == 9 // with "Paste"
     }
 }
 
@@ -122,15 +116,16 @@ test "scrolling moves viewport without changing selection, and overlays block mu
         }
         let s = State { wait: true }
         enter(mut s, t.path(), "")
-        assert s.sel == 0 && s.scroll == 0
+        assert s.sel == NONE && s.scroll == 0
         update(mut s, .Scroll(5))
-        assert s.sel == 0 && s.scroll == 5
+        assert s.sel == NONE && s.scroll == 5
         update(mut s, .ToggleHelp)
         assert s.help
         update(mut s, .Trash)
         assert s.entries.len() == 30
         update(mut s, .Cancel)
         assert !s.help
+        update(mut s, .First)
         update(mut s, .ToggleProps)
         assert s.props
         update(mut s, .Cancel)
@@ -154,7 +149,7 @@ test "hovering repeatedly over a folder keeps s.over intact for drop" {
         // First move populates hover_path; subsequent moves inside the folder row must set and keep s.over intact.
         for x in [450.0f32, 452.0, 454.0] {
             let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-            w.input_with(mut s, .Move { x, y: 171.0 }, draw) { mut s, move m, move c =>
+            w.input_with(mut s, .Move { x, y: 90.0 }, draw) { mut s, move m, move c =>
                 update(mut s, move m)
                 c
             }
@@ -172,8 +167,8 @@ test "the buttons and rows answer to the mouse" {
         enter(mut s, t.path(), "")
         let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
         let sh = ui.FakeShell {}
-        // The first row of the table is the folder, then "back" in the top bar, then "New folder".
-        let spots: Vec<(f32, f32)> = [(450.0, 171.0), (216.0, 27.0), (225.0, 75.0)]
+        // The first row is the folder, pressed twice; then "back", then the gallery button.
+        let spots: Vec<(f32, f32)> = [(450.0, 90.0), (450.0, 90.0), (226.0, 26.0), (701.0, 26.0)]
         let seen: Vec<str> = []
         for (x, y) in spots {
             let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -188,8 +183,58 @@ test "the buttons and rows answer to the mouse" {
             }
             seen.push(leaf(s.dir))
         }
-        assert seen[0] == "inner"
+        assert seen[0] == leaf(t.path()) && seen[1] == "inner"
         assert s.dir == t.path()
-        assert s.mode == .NewFolder
+        assert s.layout == .Gallery
+    }
+}
+
+test "every view, sheet and menu can be drawn" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "a folder"))?
+        std.sys.write_text(std.path.join(t.path(), "ein \u{fc}bertrieben langer Name mit \u{e4}\u{f6}\u{fc} und Leerzeichen.txt"), "one\ntwo")?
+        std.sys.write_text(std.path.join(t.path(), "x.zip"), "x")?
+        for (wide, high) in [(1000.0f32, 640.0f32), (420.0, 300.0), (1900.0, 1000.0)] {
+            for layout in [Layout.List, Layout.Icons, Layout.Columns, Layout.Gallery] {
+                let s = State { wide, high, layout, pane: true, home: "/home" }
+                enter(mut s, t.path(), "")
+                let w = ui.Scene.open<Msg>(64, wide, high)
+                let sh = ui.FakeShell {}
+                for at in 0..3u64 {
+                    update(mut s, .Pick(at, 1))
+                    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+                }
+                let sheets: Vec<Msg> = [.ToggleQuick, .ToggleProps, .ToggleHelp, .StartRename, .StartLocation, .StartFilter, .Context(1, 390.0, 290.0), .MenuFor(.Sort, 10.0, 10.0), .MenuFor(.More, 10.0, 10.0), .MarkAll]
+                for m in sheets {
+                    update(mut s, m.clone())
+                    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+                    update(mut s, .Cancel)
+                }
+            }
+        }
+    }
+}
+
+test "Escape closes whatever is open" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "a"), "x")?
+        let s = State {}
+        enter(mut s, t.path(), "a")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        let open: Vec<Msg> = [.ToggleQuick, .ToggleProps, .ToggleHelp, .MenuFor(.More, 10.0, 10.0), .StartLocation, .StartFilter, .StartRename]
+        for m in open {
+            update(mut s, m.clone())
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Escape }, draw) { mut s, move m, move c =>
+                update(mut s, move m)
+                c
+            }
+            assert !s.quick && !s.props && !s.help && s.menu.is_none() && s.mode == .Browse
+        }
     }
 }

@@ -10,7 +10,7 @@ test "picker globs match whole names and count unicode characters" {
 }
 
 test "a picker can save a new name but asks before replacing an existing file" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         std.sys.Fs.create_dir("/docs")?
         std.sys.write_text("/docs/draft.txt", "old")?
         let s = State { dir: "/docs", picker: .Some(Picker { kind: .Save, multi: false, title: "Save", accept: "Save", name: "draft.txt" }) }

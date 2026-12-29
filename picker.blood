@@ -53,7 +53,7 @@ fn picker_set_name(mut s: State, move name: str) {
     }
 }
 
-fn picker_open_file(mut s: State) needs { std.sys.Fs } {
+fn picker_open_file(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     if s.picker is .Some(p) {
         if p.kind == .Save {
             picker_set_name(mut s, current_name(s))
@@ -63,8 +63,13 @@ fn picker_open_file(mut s: State) needs { std.sys.Fs } {
     }
 }
 
-fn picker_choose(mut s: State) needs { std.sys.Fs } {
+fn picker_choose(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let .Some(p) = s.picker else { return }
+    // A folder is opened when a file is wanted.
+    if p.kind == .File && s.marks.len() < 2 && current(s) is .Some(i) && s.entries[i].dir {
+        enter(mut s, current_path(s), "")
+        return
+    }
     let next = p.clone()
     if next.kind == .Save {
         if !plain_name(next.name) {
@@ -83,8 +88,9 @@ fn picker_choose(mut s: State) needs { std.sys.Fs } {
             next.paths.push(move path)
         }
     } else {
+        // A chosen folder, else the one that is shown.
         let here: Vec<str> = [s.dir.clone()]
-        let paths = if next.kind == .Folder && s.marks.is_empty() { move here } else { targets(s) }
+        let paths = if next.kind == .Folder && s.marks.is_empty() && current(s).is_none() { move here } else { targets(s) }
         for path in paths {
             if taken(path) && is_folder(path) == (next.kind == .Folder) {
                 next.paths.push(path.clone())

@@ -5,15 +5,15 @@
 <p align="center">
   <img src="https://img.shields.io/badge/blood-0.0.23-dc1f3a?style=flat-square&labelColor=131211" alt="Blood 0.0.23">
   <img src="https://img.shields.io/badge/window-pkg%2Fui_%2B_wgpu-f2f0eb?style=flat-square&labelColor=131211" alt="pkg/ui and wgpu">
-  <img src="https://img.shields.io/badge/tests-40%2F40_passing-84e6ae?style=flat-square&labelColor=131211" alt="40 of 40 tests passing">
+  <img src="https://img.shields.io/badge/tests-51%2F51_passing-84e6ae?style=flat-square&labelColor=131211" alt="51 of 51 tests passing">
   <img src="https://img.shields.io/badge/lint-0_findings-dc1f3a?style=flat-square&labelColor=131211" alt="0 lint findings">
   <img src="https://img.shields.io/badge/platform-linux_wayland-a2a2a2?style=flat-square&labelColor=131211" alt="Linux, Wayland">
   <img src="https://img.shields.io/badge/license-MIT-9e9a94?style=flat-square&labelColor=131211" alt="MIT">
 </p>
 
 <p align="center">
-  a sharp file explorer for linux, written in <strong>Blood</strong>.<br/>
-  near-black ground (<code>#0a0a0a</code>) · one accent (<code>#dc1f3a</code>) · square corners · made to be clicked, quick with keys.<br/>
+  a file explorer for linux that works like the macOS Finder, written in <strong>Blood</strong>.<br/>
+  black, grays and white · line icons · round corners · made to be clicked, quick with keys.<br/>
   part of the Blood ecosystem with <a href="https://github.com/xyzleonn/bloodline">bloodline</a>, <a href="https://github.com/xyzleonn/blood-notes">blood-notes</a> &amp; <a href="https://github.com/xyzleonn/blood-dotfiles">blood-dotfiles</a>.
 </p>
 
@@ -26,7 +26,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/tour.png">
-    <img src="assets/tour.webp" alt="Artery showing a folder, a picture preview in a second tab, the right-click menu and the list of shortcuts" width="100%">
+    <img src="assets/tour.webp" alt="Artery showing a folder as a list, as icons with the right-click menu, in columns and as a gallery" width="100%">
   </picture>
 </p>
 
@@ -36,12 +36,13 @@
 
 ## `▸` features
 
-- **An ordinary explorer:** back, forward and up, a path where every part is a button, tabs, places and drives on the left.
-- **A table you can sort** by name, size or date, with small pictures for images and videos.
+- **Laid out like the Finder:** a sidebar with places and drives, a toolbar, tabs, a path bar where every part is a button, and a status line.
+- **Four views:** icons, list, columns and gallery, with small pictures for images and videos. Folders open in place inside the list.
+- **Quick Look** with `Space`, Get Info, and a preview on the right.
+- **Rename in place,** pull a frame around files to select them, sort by a click on a column title.
 - **Search** the shown folder, or all folders below it, and work with the results as in any folder.
 - **Open with** lists the installed programs for a file, also those that run in a terminal.
-- **Pinned folders** in the sidebar, and properties of a file.
-- **A preview panel** with text, pictures, video frames or the contents of a folder.
+- **Your own folders** in the sidebar.
 - **Nothing gets written over:** a taken name becomes `name (2)`. Delete moves to the trash, and `Ctrl+Z` undoes copy, move, rename, new folder and trash.
 - **Drag and drop** inside the window and to and from other programs.
 - **Drives:** click to mount, `⏏` to unmount and power off.
@@ -68,7 +69,7 @@
 
 ## `▸` install &amp; run (linux, wayland)
 
-Needs: **Blood 0.0.23**, Clang 19+, Git, a Vulkan driver, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked to `~/.local/wgpu-native`, the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development packages, the **JetBrainsMono Nerd Font** and **Anton** fonts, and `python3`, `xdg-utils`, `gio`, `udisks2`, `fd`, `libarchive` (`bsdtar`) and `ffmpegthumbnailer`. The terminal button opens `foot`.
+Needs: **Blood 0.0.23**, Clang 19+, Git, a Vulkan driver, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked to `~/.local/wgpu-native`, the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development packages, the **Inter** and **JetBrainsMono Nerd Font** fonts, and `python3`, `xdg-utils`, `gio`, `udisks2`, `fd`, `libarchive` (`bsdtar`) and `ffmpegthumbnailer`. Open Terminal Here uses `foot`.
 
 ```sh
 git clone https://github.com/xyzleonn/artery.git
@@ -92,34 +93,42 @@ The first build clones Blood v0.0.23 into `~/.cache/artery`, because `pkg/ui` on
 
 ## `▸` shortcuts
 
-`F1` or the keyboard button shows them in the app. `Alt+Left` and `Alt+Right` go back and forward.
+`F1` shows them in the app. They follow the Finder, with Ctrl in place of Command.
 
 | Key | Does |
 |---|---|
-| Up, Down, PageUp, PageDown, Home, End | move |
-| Right or Enter | open |
-| Left or Backspace | folder above |
+| Ctrl+O, Ctrl+Down | open |
+| Ctrl+Up, Alt+Up, Backspace | enclosing folder |
+| Alt+Left, Alt+Right | back, forward |
+| Enter, F2 | rename |
+| Space | Quick Look |
+| Ctrl+I, Alt+Enter | Get Info |
+| Ctrl+1 to Ctrl+4 | icons, list, columns, gallery |
+| Right, Left in the list | open a folder in place, close it |
+| Letters | jump to a name |
+| Shift+arrows, Shift+click | select a range |
+| Ctrl+click | add to the selection |
+| Ctrl+A | select all |
+| Ctrl+C, Ctrl+X, Ctrl+V | copy, cut, paste |
+| Ctrl+D | duplicate |
+| Ctrl+Backspace, Delete | move to the trash |
+| Ctrl+Z | undo |
+| Ctrl+Shift+N | new folder |
+| Ctrl+N, Ctrl+T | new window, new tab |
+| Ctrl+W, Ctrl+Tab | close tab, next tab |
 | Ctrl+F | search this folder |
 | Ctrl+Shift+F | search all folders below |
-| Ctrl+D | pin or unpin this folder |
-| Alt+Enter | properties |
-| P | open the file in Iris |
-| F5, Ctrl+R | refresh |
-| Ctrl+Shift+N | new folder |
-| F2 | rename |
-| Delete | move to the trash |
-| Ctrl+H | show hidden files |
+| Ctrl+L, Ctrl+Shift+G | go to a folder or a network address |
+| Ctrl+Shift+H, D, O | home, Desktop, Documents |
+| Ctrl+Alt+L | Downloads |
+| Ctrl+Alt+T | add a folder to the sidebar |
+| Ctrl+H | hidden files |
+| Ctrl+Shift+P | preview on the right |
 | Ctrl+E | eject the drive you are on |
-| Ctrl+L | type a path or a network address |
-| Space, Shift+Up/Down, Ctrl+click | mark entries |
-| Ctrl+A | mark all |
-| Ctrl+C, Ctrl+X, Ctrl+V | copy, cut, paste |
-| Ctrl+Z | undo |
-| Ctrl+T, Ctrl+W, Ctrl+Tab | new tab, close tab, next tab |
-| Escape | drop the marks, then the clipboard |
+| F5, Ctrl+R | refresh |
 | Ctrl+Q | quit |
 
-With the mouse: click a folder to enter it, double-click a file to open it, wheel to move, right-click for the menu.
+With the mouse: click to select, double-click to open, click the arrow beside a folder to look inside it, right-click for the menu. There are no window buttons; the window manager does that.
 
 <p align="center">
   <img src="assets/divider.svg" width="100%" alt="" />
@@ -130,7 +139,6 @@ With the mouse: click a folder to enter it, double-click a file to open it, whee
 - No progress bar for large copies.
 - A network password cannot be typed: use SSH keys or a saved password.
 - A slow drive or network mount can freeze the window for a while.
-- Other programs' "choose a file" dialogs do not use Artery.
 - Developed and tried on one machine (CachyOS, Hyprland).
 
 <p align="center">

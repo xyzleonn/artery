@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
-index ded7a31..950ace2 100644
+index ded7a31..428d9e9 100644
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
 @@ -66,6 +66,9 @@ typedef struct WlClipOffer {
@@ -51,7 +51,7 @@ index ded7a31..950ace2 100644
      if (cs->sel_offer) { wl_data_offer_destroy(cs->sel_offer); cs->sel_offer = NULL; }
      if (cs->dnd_offer) { wl_data_offer_destroy(cs->dnd_offer); cs->dnd_offer = NULL; }
      for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
-@@ -196,32 +224,84 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
+@@ -196,32 +224,92 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
      *rank_io = rk;
  }
  
@@ -66,6 +66,14 @@ index ded7a31..950ace2 100644
 +    const char *dir = getenv("XDG_RUNTIME_DIR");
 +    if (!dir || dir[0] == '\0') dir = "/tmp";
 +    snprintf(out, cap, "%s/artery-%ld.%s", dir, (long)getpid(), ending);
++}
++// artery-<pid>.over exists while files are dragged over the window, so it can show where they go.
++static void bf_dnd_over(bool on) {
++    char path[PATH_MAX];
++    bf_path(path, sizeof(path), "over");
++    if (!on) { (void)unlink(path); return; }
++    int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
++    if (fd >= 0) close(fd);
 +}
 +static void bf_dnd_motion(WlClipState *cs, LinuxShell *s, wl_fixed_t x, wl_fixed_t y);
 +static void bf_dnd_drop(WlClipState *cs);
@@ -139,7 +147,7 @@ index ded7a31..950ace2 100644
              memset(&cs->pending_offers[i], 0, sizeof(cs->pending_offers[i]));
              return true;
          }
-@@ -249,29 +329,64 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
+@@ -249,29 +337,67 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
  }
  
  static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
@@ -160,6 +168,7 @@ index ded7a31..950ace2 100644
 +        (void)wl_clip_take_pending(cs, id, NULL, NULL, &cs->dnd_offer_has_uri, &cs->dnd_offer_is_own, &cs->dnd_src_actions);
 +        wl_data_offer_accept(id, ser, cs->dnd_offer_has_uri ? "text/uri-list" : NULL);
 +        bf_apply_offer_actions(cs, id);
++        if (cs->dnd_offer_has_uri) bf_dnd_over(true);
 +        if (cs->owner) {
 +            LinuxShell *owner = (LinuxShell *)cs->owner;
 +            if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
@@ -172,6 +181,7 @@ index ded7a31..950ace2 100644
      (void)dev;
      WlClipState *cs = (WlClipState *)d;
 -    if (cs && cs->dnd_offer) {
++    bf_dnd_over(false);
 +    if (!cs) return;
 +    if (cs->dnd_offer) {
          wl_data_offer_destroy(cs->dnd_offer);
@@ -204,13 +214,14 @@ index ded7a31..950ace2 100644
 +}
 +static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
 +    (void)dev;
++    bf_dnd_over(false);
 +    if (d) bf_dnd_drop((WlClipState *)d);
  }
 -static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
  
  static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
      (void)dev;
-@@ -284,7 +399,7 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
+@@ -284,7 +410,7 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
      wl_clip_clear_pend(cs);
      if (id) {
          cs->sel_offer = id;
@@ -219,7 +230,7 @@ index ded7a31..950ace2 100644
      }
      if (!cs->owns_sel) {
          cs->has_local = false;
-@@ -533,12 +648,423 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+@@ -533,12 +659,319 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
      return 1uLL;
  }
  
@@ -229,128 +240,34 @@ index ded7a31..950ace2 100644
 +    if (cs->dnd_icon_buf) { wl_buffer_destroy(cs->dnd_icon_buf); cs->dnd_icon_buf = NULL; }
 +}
 +
-+// Compact 5x7 uppercase/ASCII bitmap glyphs for the floating Wayland drag card.
-+static void bf_glyph_5x7(char ch, uint8_t rows[7]) {
-+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-+    static const uint8_t blank[7] = {0,0,0,0,0,0,0};
-+    memcpy(rows, blank, 7);
-+    switch (ch) {
-+        case 'A': { uint8_t g[7]={0x0e,0x11,0x11,0x1f,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
-+        case 'B': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e}; memcpy(rows,g,7); break; }
-+        case 'C': { uint8_t g[7]={0x0e,0x11,0x10,0x10,0x10,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case 'D': { uint8_t g[7]={0x1c,0x12,0x11,0x11,0x11,0x12,0x1c}; memcpy(rows,g,7); break; }
-+        case 'E': { uint8_t g[7]={0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f}; memcpy(rows,g,7); break; }
-+        case 'F': { uint8_t g[7]={0x1f,0x10,0x10,0x1e,0x10,0x10,0x10}; memcpy(rows,g,7); break; }
-+        case 'G': { uint8_t g[7]={0x0e,0x11,0x10,0x17,0x11,0x11,0x0f}; memcpy(rows,g,7); break; }
-+        case 'H': { uint8_t g[7]={0x11,0x11,0x11,0x1f,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
-+        case 'I': { uint8_t g[7]={0x0e,0x04,0x04,0x04,0x04,0x04,0x0e}; memcpy(rows,g,7); break; }
-+        case 'J': { uint8_t g[7]={0x07,0x02,0x02,0x02,0x12,0x12,0x0c}; memcpy(rows,g,7); break; }
-+        case 'K': { uint8_t g[7]={0x11,0x12,0x14,0x18,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
-+        case 'L': { uint8_t g[7]={0x10,0x10,0x10,0x10,0x10,0x10,0x1f}; memcpy(rows,g,7); break; }
-+        case 'M': { uint8_t g[7]={0x11,0x1b,0x15,0x15,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
-+        case 'N': { uint8_t g[7]={0x11,0x19,0x15,0x13,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
-+        case 'O': { uint8_t g[7]={0x0e,0x11,0x11,0x11,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case 'P': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x10,0x10,0x10}; memcpy(rows,g,7); break; }
-+        case 'Q': { uint8_t g[7]={0x0e,0x11,0x11,0x11,0x15,0x12,0x0d}; memcpy(rows,g,7); break; }
-+        case 'R': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
-+        case 'S': { uint8_t g[7]={0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}; memcpy(rows,g,7); break; }
-+        case 'T': { uint8_t g[7]={0x1f,0x04,0x04,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
-+        case 'U': { uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case 'V': { uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x0a,0x04}; memcpy(rows,g,7); break; }
-+        case 'W': { uint8_t g[7]={0x11,0x11,0x11,0x15,0x15,0x1b,0x11}; memcpy(rows,g,7); break; }
-+        case 'X': { uint8_t g[7]={0x11,0x11,0x0a,0x04,0x0a,0x11,0x11}; memcpy(rows,g,7); break; }
-+        case 'Y': { uint8_t g[7]={0x11,0x11,0x0a,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
-+        case 'Z': { uint8_t g[7]={0x1f,0x01,0x02,0x04,0x08,0x10,0x1f}; memcpy(rows,g,7); break; }
-+        case '0': { uint8_t g[7]={0x0e,0x11,0x13,0x15,0x19,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case '1': { uint8_t g[7]={0x04,0x0c,0x04,0x04,0x04,0x04,0x0e}; memcpy(rows,g,7); break; }
-+        case '2': { uint8_t g[7]={0x0e,0x11,0x01,0x06,0x08,0x10,0x1f}; memcpy(rows,g,7); break; }
-+        case '3': { uint8_t g[7]={0x1e,0x01,0x01,0x0e,0x01,0x01,0x1e}; memcpy(rows,g,7); break; }
-+        case '4': { uint8_t g[7]={0x02,0x06,0x0a,0x12,0x1f,0x02,0x02}; memcpy(rows,g,7); break; }
-+        case '5': { uint8_t g[7]={0x1f,0x10,0x1e,0x01,0x01,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case '6': { uint8_t g[7]={0x06,0x08,0x10,0x1e,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case '7': { uint8_t g[7]={0x1f,0x01,0x02,0x04,0x08,0x08,0x08}; memcpy(rows,g,7); break; }
-+        case '8': { uint8_t g[7]={0x0e,0x11,0x11,0x0e,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
-+        case '9': { uint8_t g[7]={0x0e,0x11,0x11,0x0f,0x01,0x02,0x0c}; memcpy(rows,g,7); break; }
-+        case '.': { uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x0c,0x0c}; memcpy(rows,g,7); break; }
-+        case '-': { uint8_t g[7]={0x00,0x00,0x00,0x1f,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
-+        case '_': { uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x00,0x1f}; memcpy(rows,g,7); break; }
-+        case '/': { uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; memcpy(rows,g,7); break; }
-+        case '(': { uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; memcpy(rows,g,7); break; }
-+        case ')': { uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; memcpy(rows,g,7); break; }
-+        case '+': { uint8_t g[7]={0x00,0x04,0x04,0x1f,0x04,0x04,0x00}; memcpy(rows,g,7); break; }
-+        case ' ': break;
-+        default:  { uint8_t g[7]={0x00,0x00,0x0e,0x0e,0x0e,0x00,0x00}; memcpy(rows,g,7); break; }
-+    }
++// 5x7 digits for the badge of the drag picture.
++static void bf_digit_5x7(char ch, uint8_t rows[7]) {
++    static const uint8_t all[10][7] = {
++        {0x0e,0x11,0x13,0x15,0x19,0x11,0x0e},
++        {0x04,0x0c,0x04,0x04,0x04,0x04,0x0e},
++        {0x0e,0x11,0x01,0x06,0x08,0x10,0x1f},
++        {0x1e,0x01,0x01,0x0e,0x01,0x01,0x1e},
++        {0x02,0x06,0x0a,0x12,0x1f,0x02,0x02},
++        {0x1f,0x10,0x1e,0x01,0x01,0x11,0x0e},
++        {0x06,0x08,0x10,0x1e,0x11,0x11,0x0e},
++        {0x1f,0x01,0x02,0x04,0x08,0x08,0x08},
++        {0x0e,0x11,0x11,0x0e,0x11,0x11,0x0e},
++        {0x0e,0x11,0x11,0x0f,0x01,0x02,0x0c},
++    };
++    memcpy(rows, all[ch >= '0' && ch <= '9' ? ch - '0' : 0], 7);
 +}
 +
-+static int bf_hex_val(char c) {
-+    if (c >= '0' && c <= '9') return c - '0';
-+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-+    return -1;
-+}
-+
-+// Extracts a short display label from the URI list: either the filename or "N ITEMS".
-+static void bf_drag_label(const char *data, size_t len, char *out, size_t cap, int *count_out) {
-+    int count = 0;
-+    const char *first_start = NULL;
-+    size_t first_len = 0u;
-+    size_t i = 0u;
-+    while (i < len) {
-+        size_t s = i;
-+        while (i < len && data[i] != '\n' && data[i] != '\r') i++;
-+        size_t l = i - s;
-+        if (l > 7u && strncmp(data + s, "file://", 7u) == 0) {
-+            if (count == 0) { first_start = data + s; first_len = l; }
-+            count++;
-+        }
-+        while (i < len && (data[i] == '\n' || data[i] == '\r')) i++;
-+    }
-+    if (count_out) *count_out = count;
-+    if (count > 1) {
-+        snprintf(out, cap, "%d ITEMS", count);
-+        return;
-+    }
-+    if (!first_start || first_len == 0u) {
-+        snprintf(out, cap, "FILE");
-+        return;
-+    }
-+    // Find leaf after last '/'
-+    size_t leaf = first_len;
-+    for (size_t k = first_len; k > 0u; k--) {
-+        if (first_start[k - 1u] == '/') { leaf = k; break; }
-+    }
-+    size_t o = 0u;
-+    for (size_t k = leaf; k < first_len && o + 1u < cap; k++) {
-+        if (first_start[k] == '%' && k + 2u < first_len) {
-+            int hi = bf_hex_val(first_start[k + 1u]);
-+            int lo = bf_hex_val(first_start[k + 2u]);
-+            if (hi >= 0 && lo >= 0) {
-+                out[o++] = (char)((hi << 4) | lo);
-+                k += 2u;
-+                continue;
-+            }
-+        }
-+        out[o++] = first_start[k];
-+    }
-+    out[o] = '\0';
-+    if (o > 22u && cap > 22u) {
-+        out[19] = '.'; out[20] = '.'; out[21] = '.'; out[22] = '\0';
-+    }
-+}
-+
-+// Builds a sharp Artery-styled floating card (wl_surface + wl_shm buffer) for visual drag feedback.
++// Builds the picture under the pointer while files are dragged: a white page, several of them
++// with their number in a white badge.
 +static struct wl_surface *bf_create_drag_icon(LinuxShell *s, WlClipState *cs) {
 +    if (!s || !cs || !s->wl_comp || !cs->shm || !cs->dnd_data || cs->dnd_len == 0u) return NULL;
 +    bf_destroy_drag_icon(cs);
-+    char label[48];
-+    int count = 1;
-+    bf_drag_label(cs->dnd_data, cs->dnd_len, label, sizeof(label), &count);
-+    size_t nch = strlen(label);
-+    int w = (int)(44 + nch * 12 + 16);
-+    if (w < 130) w = 130;
-+    if (w > 320) w = 320;
-+    int h = 38;
++    int count = 0;
++    for (size_t i = 0u; i + 7u < cs->dnd_len; i++) {
++        if ((i == 0u || cs->dnd_data[i - 1u] == '\n') && strncmp(cs->dnd_data + i, "file://", 7u) == 0) count++;
++    }
++    int w = 64;
++    int h = 56;
 +    int stride = w * 4;
 +    size_t bytes = (size_t)stride * (size_t)h;
 +
@@ -365,52 +282,42 @@ index ded7a31..950ace2 100644
 +    uint32_t *px = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 +    if (px == MAP_FAILED) { close(fd); return NULL; }
 +
-+    // Premultiplied ARGB8888: #141312 @ ~94% alpha, #dc1f3a accent, #f2f0eb text.
-+    const uint32_t BG     = 0xee131211u;
-+    const uint32_t RED    = 0xffdc1f3au;
-+    const uint32_t PAPER  = 0xfff2f0ebu;
-+    const uint32_t MUTED  = 0xff9e9a94u;
-+    for (int y = 0; y < h; y++) {
-+        for (int x = 0; x < w; x++) {
-+            uint32_t c = BG;
-+            if (x == 0 || y == 0 || x == w - 1 || y == h - 1) c = RED;
-+            else if (x < 5) c = RED;
-+            px[y * w + x] = c;
-+        }
-+    }
-+    // Draw sharp file (or stacked files) icon at x=14..28, y=10..27
-+    if (count > 1) {
-+        for (int y = 9; y <= 23; y++) {
-+            for (int x = 18; x <= 30; x++) {
-+                if (x == 18 || x == 30 || y == 9 || y == 23) px[y * w + x] = MUTED;
++    // Premultiplied ARGB8888, the file is all zero, so clear, to begin with.
++    for (int page = count > 1 ? 1 : 0; page >= 0; page--) {
++        int x0 = 12 + page * 5, y0 = 12 - page * 5, x1 = x0 + 29, y1 = y0 + 39;
++        for (int y = y0; y <= y1; y++) {
++            for (int x = x0; x <= x1; x++) {
++                bool side = x == x0 || x == x1, end = y == y0 || y == y1;
++                if (side && end) continue;
++                px[y * w + x] = (side || end) ? 0xffa8a8a8u : 0xfff5f5f5u;
 +            }
 +        }
-+    }
-+    for (int y = 12; y <= 26; y++) {
-+        for (int x = 14; x <= 26; x++) {
-+            if (x == 14 || x == 26 || y == 12 || y == 26) px[y * w + x] = RED;
-+            else if (y == 16 && x >= 17 && x <= 23) px[y * w + x] = PAPER;
-+            else if (y == 20 && x >= 17 && x <= 21) px[y * w + x] = MUTED;
++        for (int line = 0; line < 4; line++) {
++            for (int x = x0 + 6; x <= x1 - (line == 3 ? 13 : 6); x++) px[(y0 + 10 + line * 6) * w + x] = 0xffa8a8a8u;
 +        }
 +    }
-+    // Draw 2x-scaled 5x7 label text starting at x=38, y=12
-+    int cx = 38;
-+    for (size_t i = 0; i < nch && cx + 10 < w - 8; i++) {
-+        uint8_t rows[7];
-+        bf_glyph_5x7(label[i], rows);
-+        for (int r = 0; r < 7; r++) {
-+            for (int b = 0; b < 5; b++) {
-+                if (rows[r] & (1u << (4 - b))) {
-+                    int py = 12 + r * 2;
-+                    int px0 = cx + b * 2;
-+                    px[py * w + px0] = PAPER;
-+                    px[py * w + px0 + 1] = PAPER;
-+                    px[(py + 1) * w + px0] = PAPER;
-+                    px[(py + 1) * w + px0 + 1] = PAPER;
++    if (count > 1) {
++        char text[8];
++        snprintf(text, sizeof(text), "%d", count > 999 ? 999 : count);
++        int digits = (int)strlen(text);
++        int wide = 9 + digits * 6;
++        for (int y = 0; y < 17; y++) {
++            for (int x = 0; x < wide; x++) {
++                // Round ends of radius 8.
++                int cx = x < 8 ? 8 : (x > wide - 9 ? wide - 9 : x);
++                int dx = x - cx, dy = y - 8;
++                if (dx * dx + dy * dy <= 68) px[y * w + (w - wide) + x] = 0xfff5f5f5u;
++            }
++        }
++        for (int i = 0; i < digits; i++) {
++            uint8_t rows[7];
++            bf_digit_5x7(text[i], rows);
++            for (int r = 0; r < 7; r++) {
++                for (int b = 0; b < 5; b++) {
++                    if (rows[r] & (1u << (4 - b))) px[(5 + r) * w + (w - wide) + 5 + i * 6 + b] = 0xff000000u;
 +                }
 +            }
 +        }
-+        cx += 12;
 +    }
 +    munmap(px, bytes);
 +
@@ -643,7 +550,7 @@ index ded7a31..950ace2 100644
      (void)apply_cursor(s, s->cur_kind);
      double us = (double)ui_scale_of(s);
      s->ptr_x = wl_fixed_to_double(x) / us;
-@@ -549,6 +1075,9 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
+@@ -549,6 +982,9 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
  // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
  // not while the button is down, when the move would drag what it holds there.
  static void pointer_left(LinuxShell *s) {
@@ -653,7 +560,7 @@ index ded7a31..950ace2 100644
      bool dragging = s->ptr_down;
      s->ptr_inside = false;
      s->ptr_down = false;
-@@ -566,6 +1095,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+@@ -566,6 +1002,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
      double us = (double)ui_scale_of(s);
      s->ptr_x = wl_fixed_to_double(x) / us;
      s->ptr_y = wl_fixed_to_double(y) / us;
@@ -661,7 +568,7 @@ index ded7a31..950ace2 100644
      push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
  }
  // A press and a release carry the point they happened at, so the host can tell a click from a drag.
-@@ -575,7 +1105,18 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+@@ -575,7 +1012,18 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
      if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
      if (button == 0x110u) {
          s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
@@ -680,7 +587,7 @@ index ded7a31..950ace2 100644
      }
  }
  // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
-@@ -911,10 +1452,15 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
+@@ -911,10 +1359,15 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
      } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
          s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
  #endif

@@ -4,6 +4,8 @@ namespace artery
 // `ffmpegthumbnailer` makes the small copies in the background; `pkg/image` reads them.
 
 pub const BIG: u64 = 512
+/// For the icon view and the gallery.
+pub const MEDIUM: u64 = 256
 pub const SMALL: u64 = 48
 
 /// A small copy that is wanted: of which file, where it is stored, and how large.
@@ -86,7 +88,7 @@ fn lines_of(bytes: [u8]) -> Vec<str> {
     []
 }
 
-/// Which small copies are on screen: the one under the cursor first, then the rows around it.
+/// Which small copies are on screen: the one under the cursor first, then those around it.
 pub fn plan(mut s: State) needs { std.sys.Fs } {
     s.wanted = []
     if s.cache.is_empty() { return }
@@ -95,11 +97,12 @@ pub fn plan(mut s: State) needs { std.sys.Fs } {
             want(mut s, std.path.join(s.dir, s.entries[i].name), BIG)
         }
     }
-    let first: u64 = if s.sel > 30 { s.sel - 30 } else { 0 }
-    for at in first..std.num.min(first + 60, s.shown.len()) {
+    let size = if s.layout == .Icons || s.layout == .Gallery { MEDIUM } else { SMALL }
+    let (first, end) = visible(s)
+    for at in first..end {
         let i = s.shown[at]
         if !s.entries[i].dir && has_picture(s.entries[i].name) {
-            want(mut s, std.path.join(s.dir, s.entries[i].name), SMALL)
+            want(mut s, std.path.join(s.dir, s.entries[i].name), size)
         }
     }
 }

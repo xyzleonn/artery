@@ -29,7 +29,7 @@ test "a press says what would be dragged, and a drop moves or copies it" {
     }
 }
 
-test "a folder opens when the button is let go, not when it is pressed" {
+test "a click selects, a double click opens" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("artery")?
         defer t.close_quiet()
@@ -37,8 +37,9 @@ test "a folder opens when the button is let go, not when it is pressed" {
         let s = State {}
         enter(mut s, t.path(), "")
         update(mut s, .Pick(0, 1))
-        assert s.dir == t.path()
         update(mut s, .Release(0))
+        assert s.dir == t.path() && s.sel == 0
+        update(mut s, .Pick(0, 2))
         assert leaf(s.dir) == "d"
     }
 }

@@ -5,16 +5,17 @@ pub enum Win {
     Main
 }
 
-/// Home and the usual folders, those that exist.
+/// The usual folders that exist, home and the whole computer.
 fn find_places(home: str) -> Vec<Place> needs { std.sys.Fs } {
-    let out = [Place { name: "home", path: home.clone() }]
+    let out: Vec<Place> = []
     for name in ["Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music"] {
         let path = std.path.join(home, name)
         if (std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
-            out.push(Place { name: lower(name), path: move path })
+            out.push(Place { name: name.clone(), path: move path })
         }
     }
-    out.push(Place { name: "system /", path: "/" })
+    out.push(Place { name: leaf(home), path: home.clone() })
+    out.push(Place { name: "Computer", path: "/" })
     out
 }
 
@@ -100,6 +101,7 @@ pub fn main() -> u8 {
             let run_dir = if xdg_run.is_empty() { "/tmp" } else { xdg_run }
             let state = State { hidden: reveal && start.to.starts_with("."), picker: move picker, places: find_places(home), bookmarks: load_bookmarks(home), pid: own_pid(), home: home.clone(), run_dir: move run_dir, cache: thumb_dir(home) }
             defer clear_drag_files(state)
+            load_look(mut state)
             enter(mut state, start.from.clone(), start.to.clone())
             if state.dir == "/" && state.entries.is_empty() {
                 enter(mut state, move home, "")
@@ -109,7 +111,9 @@ pub fn main() -> u8 {
             defer windows.close()
             windows.font(ui.FACE_USER, "Inter Medium")
             windows.font(ui.FACE_USER + 1u8, "JetBrainsMono Nerd Font")
+            windows.font(ui.FACE_USER + 2u8, "Inter SemiBold")
             let looked: u64 = 0
+            let followed: u64 = 0
             let _ = find_drives(mut state)
             while windows.next(
                 mut state,
@@ -125,6 +129,19 @@ pub fn main() -> u8 {
                         windows.invalidate(.Main)
                     }
                 }
+                // What lies where depends on the size of the window.
+                if windows.window(.Main) is .Some(win) && (win.w != state.wide || win.h != state.high) && win.w > 0.0 {
+                    state.wide = win.w
+                    state.high = win.h
+                    keep_in_view(mut state)
+                    windows.invalidate(.Main)
+                }
+                if now - followed > 2000000000 {
+                    followed = now
+                    let other = follow(mut state)
+                    if find_space(mut state) || other { windows.invalidate(.Main) }
+                }
+                if watch_drag(mut state) { windows.invalidate(.Main) }
                 if take_drop(mut state) {
                     windows.invalidate(.Main)
                 }
@@ -151,11 +168,14 @@ pub fn main() -> u8 {
 }
 
 /// Runs a message, then moves the keyboard to the text field if one has just opened.
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let before = s.mode
-    let quit = msg is .Quit
+    // Closing the last tab closes the window.
+    let quit = msg is .Quit || (msg is .CloseTab && s.tabs.len() < 2)
     let polled = msg is .Poll
+    let again = msg is .StartFilter
     let was_idle = s.job.is_none()
+    let dir = s.dir.clone()
     update(mut s, move msg)
     if s.job.is_some() && (was_idle || polled) {
         cmds.after(std.time.millis(200), .Poll)
@@ -163,7 +183,17 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     if quit || picker_finished(s) {
         cmds.quit()
     }
-    if before == .Browse && s.mode != .Browse {
-        cmds.focus(ui.key("layers").child("root").child("bar").child("input"))
+    if s.mode != .Browse && (before != s.mode || again || s.dir != dir) {
+        cmds.focus(field_id(s.mode))
+    }
+}
+
+/// The text field of a mode, by the names of what it stands in (view.blood).
+fn field_id(mode: Mode) -> ui.Id {
+    let layers = ui.key("layers")
+    match mode {
+        .Rename => layers.child("rename").child("plate").child("input"),
+        .Location => layers.child("goto").child("card").child("in").child("line").child("input"),
+        _ => layers.child("root").child("main").child("bar").child("search").child("input"),
     }
 }

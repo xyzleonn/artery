@@ -1,0 +1,48 @@
+namespace artery
+
+test "the cursor stays in view" {
+    assert first_row(0, 100, 10) == 0
+    assert first_row(50, 100, 10) == 45
+    assert first_row(99, 100, 10) == 90
+    assert first_row(3, 4, 10) == 0
+}
+
+test "names sort as people count" {
+    assert natural("file 2", "file 10") < 0
+    assert natural("File 2", "file 1") > 0
+    assert natural("a", "a") == 0
+    assert natural("a", "ab") < 0
+    assert natural("007", "7") != 0
+    assert natural("x99999999999999999999999", "x100000000000000000000000") < 0
+}
+
+test "kinds and dates read like words" {
+    assert kind_of(Entry { name: "a.JPG", dir: false }) == "JPEG image"
+    assert kind_of(Entry { name: "a.blood", dir: false }) == "BLOOD file"
+    assert kind_of(Entry { name: ".profile", dir: false }) == "Document"
+    assert kind_of(Entry { name: "a.zip", dir: true }) == "Folder"
+    assert friendly("2026-12-29 09:05", "2026-12-29", "2026-12-28") == "Today at 09:05"
+    assert friendly("2026-12-28 09:05", "2026-12-29", "2026-12-28") == "Yesterday at 09:05"
+    assert friendly("2025-01-03 23:59", "2026-12-29", "2026-12-28") == "3 Jan 2025 at 23:59"
+    assert friendly("", "2026-12-29", "2026-12-28") == "--"
+}
+
+test "every layout puts neighbours next to each other" {
+    let s = State { layout: .Icons }
+    let g = geo(s, 1000.0, 640.0)
+    assert g.cols == 6
+    let a = cell(g, .Icons, 0, 0)
+    let b = cell(g, .Icons, 1, 0)
+    let c = cell(g, .Icons, 6, 0)
+    assert b.x == a.x + a.w && b.y == a.y
+    assert c.x == a.x && c.y == a.y + a.h
+    assert cell(g, .Icons, 6, 1).y == a.y
+}
+
+test "a tiny window still has room for one" {
+    for layout in [Layout.List, Layout.Icons, Layout.Columns, Layout.Gallery] {
+        let s = State { layout }
+        let g = geo(s, 10.0, 10.0)
+        assert g.cols >= 1 && g.rows >= 1
+    }
+}

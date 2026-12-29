@@ -7,7 +7,7 @@ test "text files show their first lines, other bytes do not" {
         std.sys.write_text(std.path.join(t.path(), "a.txt"), "one\n\ttwo\n")?
         std.sys.write_text(std.path.join(t.path(), "b.bin"), "x\u{0}y")?
         let s = State {}
-        enter(mut s, t.path(), "")
+        enter(mut s, t.path(), "a.txt")
         assert s.text.len() == 2 && s.text[1] == "    two"
         update(mut s, .Step(1))
         assert s.text.is_empty()
