@@ -42,3 +42,19 @@ test "a folder opens when the button is let go, not when it is pressed" {
         assert leaf(s.dir) == "d"
     }
 }
+
+test "file URIs handle localhost, comments, and reject remote hosts" {
+    assert uri_to_path("file:///tmp/a%20b.txt") == .Some("/tmp/a b.txt")
+    assert uri_to_path("file://localhost/tmp/a%231.txt") == .Some("/tmp/a#1.txt")
+    assert uri_to_path("file://remotehost/tmp/a.txt").is_none()
+    assert uri_to_path("https://example.com/a").is_none()
+}
+
+test "free_name preserves compound archive extensions" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.write_text(std.path.join(t.path(), "backup.tar.gz"), "x")?
+        assert free_name(t.path(), "backup.tar.gz", false, []) == "backup (2).tar.gz"
+    }
+}

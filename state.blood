@@ -43,6 +43,10 @@ pub struct State {
     pub shown: Vec<u64> = [],
     /// Position of the cursor in `shown`.
     pub sel: u64 = 0,
+    /// First visible row index in `shown` (independent of `sel` for smooth wheel scrolling).
+    pub scroll: u64 = 0,
+    /// Last rendered visible row count (used to keep `sel` in view).
+    pub visible_rows: u64 = 20,
     pub sort: Sort = Sort.Name,
     pub reversed: bool = false,
     /// Folders to return to with the back and forward buttons.
@@ -50,6 +54,8 @@ pub struct State {
     pub future: Vec<str> = [],
     /// The list of shortcuts is showing.
     pub help: bool = false,
+    /// The properties overlay is showing.
+    pub props: bool = false,
     /// The icon on the graphics card, for the top bar.
     pub logo: Option<Picture> = Option.None,
     /// What is inside the folder under the cursor.
@@ -57,6 +63,8 @@ pub struct State {
     /// Size and date of what is under the cursor.
     pub detail: str = "",
     pub places: Vec<Place> = [],
+    /// User-pinned folders shown under PLACES.
+    pub bookmarks: Vec<Place> = [],
     pub drives: Vec<Drive> = [],
     /// Where to go when the folder we are in goes away.
     pub home: str = "/",
@@ -66,6 +74,10 @@ pub struct State {
     pub note: str = "",
     /// Marked names in `dir`.
     pub menu: Option<Spot> = Option.None,
+    /// True when the context menu was opened on an entry rather than empty space.
+    pub menu_on_entry: bool = false,
+    /// True when thumbnail planning should re-run.
+    pub plan_dirty: bool = true,
     /// Names our drag and drop files; empty turns dragging off.
     pub pid: str = "",
     /// The folder under the pointer, where a drop would land.
@@ -161,6 +173,22 @@ pub enum Msg {
     Over(str)
     /// The button was let go on a row of the middle column.
     Release(u64)
+    /// Scroll the file table viewport without changing selection.
+    Scroll(i64)
+    /// Open the selected file in the companion Preview app.
+    Preview
+    /// Show or hide the properties overlay.
+    ToggleProps
+    /// Copy the selected item's full path (or current folder) to the clipboard.
+    CopyPath
+    /// Pin or unpin the current folder as a bookmark.
+    PinHere
+    /// Open a pinned bookmark.
+    Bookmark(u64)
+    /// Remove a pinned bookmark.
+    Unpin(u64)
+    /// Reload the current folder.
+    Refresh
 }
 
 /// The entry under the cursor.
@@ -288,7 +316,23 @@ fn refilter(mut s: State, name: str) needs { std.sys.Fs } {
         s.sel = at
     }
     s.shown = move shown
+    s.scroll = clamp_scroll(s.scroll, s.sel, s.shown.len(), s.visible_rows)
+    s.plan_dirty = true
     look(mut s)
+}
+
+/// Keeps `scroll` within bounds and ensures `sel` is visible.
+pub fn clamp_scroll(scroll: u64, sel: u64, len: u64, rows: u64) -> u64 {
+    if len <= rows || rows == 0 { return 0 }
+    let max_scroll = len - rows
+    let next = std.num.min(scroll, max_scroll)
+    if sel < next {
+        sel
+    } else if sel >= next + rows {
+        sel - rows + 1
+    } else {
+        next
+    }
 }
 
 /// Shows `dir`, with the cursor on `name`. Stays put if `dir` cannot be read.
@@ -302,6 +346,7 @@ pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
     }
     if dir != s.dir {
         s.marks = []
+        s.scroll = 0
         if s.picker is .Some(p) {
             let next = p.clone()
             next.replace = ""
@@ -314,6 +359,7 @@ pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
     s.mode = .Browse
     s.input = ""
     s.note = ""
+    s.over = ""
     s.sel = 0
     refilter(mut s, name)
 }
@@ -343,8 +389,25 @@ pub fn leaf(path: str) -> str {
 fn move_to(mut s: State, to: u64) needs { std.sys.Fs } {
     if s.shown.is_empty() { return }
     s.sel = std.num.min(to, s.shown.len() - 1)
+    s.scroll = clamp_scroll(s.scroll, s.sel, s.shown.len(), s.visible_rows)
+    s.plan_dirty = true
     s.note = ""
     look(mut s)
+}
+
+fn scroll_by(mut s: State, by: i64) {
+    if s.shown.len() <= s.visible_rows || s.visible_rows == 0 {
+        s.scroll = 0
+        return
+    }
+    let max_scroll = s.shown.len() - s.visible_rows
+    s.scroll = if by < 0 {
+        let back = (0 - by).to_u64()
+        if back > s.scroll { 0 } else { s.scroll - back }
+    } else {
+        std.num.min(s.scroll + by.to_u64(), max_scroll)
+    }
+    s.plan_dirty = true
 }
 
 fn step(mut s: State, by: i64) needs { std.sys.Fs } {
@@ -390,11 +453,14 @@ fn count(n: u64) -> str {
     if n == 1 { "1 item" } else { "$n items" }
 }
 
-fn take_to_clip(mut s: State, cut: bool) {
+fn take_to_clip(mut s: State, cut: bool) needs { std.sys.Process } {
     let picked = targets(s)
     if picked.is_empty() { return }
     let what = if cut { "move" } else { "copy" }
     s.note = "${count(picked.len())} ready to $what: Ctrl+V"
+    if !s.wait {
+        clip_publish_files(picked, cut)
+    }
     s.clip = move picked
     s.cut = cut
     s.marks = []
@@ -419,27 +485,32 @@ fn begin(mut s: State, verb: Verb, move pairs: Vec<Pair>, names: Vec<str>, undoi
 }
 
 fn paste(mut s: State) needs { std.sys.Fs, std.sys.Process } {
-    if busy(mut s) || s.clip.is_empty() { return }
+    if busy(mut s) { return }
     let sources: Vec<str> = []
-    for p in s.clip {
-        sources.push(p.clone())
-    }
     let cut = s.cut
-    if cut {
+    if !s.clip.is_empty() {
+        for p in s.clip {
+            sources.push(p.clone())
+        }
+    } else if !s.wait {
+        sources = clip_read_files()
+        cut = false
+    }
+    if sources.is_empty() { return }
+    if transfer(mut s, sources, s.dir.clone(), cut) && cut {
         s.clip = []
     }
-    transfer(mut s, sources, s.dir.clone(), cut)
 }
 
-/// Copies or moves `sources` into the folder `into`.
-fn transfer(mut s: State, sources: Vec<str>, into: str, cut: bool) needs { std.sys.Fs, std.sys.Process } {
+/// Copies or moves `sources` into the folder `into`. Returns true if a transfer started.
+fn transfer(mut s: State, sources: Vec<str>, into: str, cut: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
     let pairs: Vec<Pair> = []
     let used: Vec<str> = []
     for from in sources {
         if !taken(from) { continue }
         if into == from || into.starts_with("$from/") {
             s.note = "a folder cannot go into itself: ${leaf(from)}"
-            return
+            return false
         }
         if cut && parent_of(from) == into { continue }
         let name = free_name(into, leaf(from), is_folder(from), used)
@@ -448,10 +519,11 @@ fn transfer(mut s: State, sources: Vec<str>, into: str, cut: bool) needs { std.s
     }
     if pairs.is_empty() {
         s.note = "nothing to paste here"
-        return
+        return false
     }
     let verb: Verb = if cut { .Move } else { .Copy }
     begin(mut s, verb, move pairs, [], false)
+    s.job.is_some() || s.wait
 }
 
 /// Finishes the job once its status file is there.
@@ -693,15 +765,79 @@ fn submit(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
-fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
-    if s.help && (msg is .Cancel) {
-        s.help = false
+/// Loads user-pinned folders from `~/.config/artery/bookmarks.txt`.
+pub fn load_bookmarks(home: str) -> Vec<Place> needs { std.sys.Fs } {
+    let file = std.path.join(home, ".config/artery/bookmarks.txt")
+    let out: Vec<Place> = []
+    let raw: Option<str> = try { .Some(std.sys.Fs.read_text(file)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    let .Some(text) = raw else { return out }
+    for line in text.lines() {
+        let p = line.trim()
+        if p.starts_with("/") && is_folder(p) {
+            let name = if p == "/" { "system /" } else { leaf(p) }
+            out.push(Place { name: move name, path: p.clone() })
+        }
+    }
+    out
+}
+
+fn save_bookmarks(home: str, list: Vec<Place>) needs { std.sys.Fs } {
+    let dir = std.path.join(home, ".config/artery")
+    let file = std.path.join(dir, "bookmarks.txt")
+    let text = ""
+    for b in list {
+        text.push(b.path)
+        text.push("\n")
+    }
+    let _: bool = try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(file, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn open_preview(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(i) = current(s) else { return }
+    if s.entries[i].dir {
+        s.note = "select a file to preview"
         return
+    }
+    let path = current_path(s)
+    let local_bin = std.path.join(s.home, ".local/bin/iris")
+    let ok = if taken(local_bin) {
+        run("sh", ["-c", "DISABLE_MANGOHUD=1 setsid -f \"$$1\" \"$$2\" >/dev/null 2>&1", "sh", move local_bin, move path])
+    } else {
+        run("sh", ["-c", "command -v iris >/dev/null 2>&1 && DISABLE_MANGOHUD=1 setsid -f iris \"$$1\" >/dev/null 2>&1", "sh", move path])
+    }
+    if !ok {
+        s.note = "iris not installed"
+    }
+}
+
+fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
+    if s.help {
+        if msg is .Cancel || msg is .ToggleHelp { s.help = false }
+        return
+    }
+    if s.props {
+        if msg is .Cancel || msg is .ToggleProps {
+            s.props = false
+            return
+        }
+        if !(msg is .CopyPath) && !(msg is .Preview) && !(msg is .Poll) {
+            return
+        }
     }
     // Choosing anything closes the menu; so does Escape, which does nothing else then.
     if !(msg is .Poll) && !(msg is .Over(_)) && !(msg is .Release(_)) {
         let was_open = s.menu.is_some()
         s.menu = .None
+        s.menu_on_entry = false
         if was_open && (msg is .Cancel) { return }
     }
     match move msg {
@@ -711,10 +847,66 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
                 if !s.marks.contains(s.entries[s.shown[at]].name) { s.marks = [] }
                 move_to(mut s, at)
                 s.menu = .Some(Spot { x, y })
+                s.menu_on_entry = true
             }
         }
-        .ContextHere(x, y) => s.menu = .Some(Spot { x, y }),
+        .ContextHere(x, y) => {
+            s.menu = .Some(Spot { x, y })
+            s.menu_on_entry = false
+        }
         .CloseMenu => {}
+        .Scroll(by) => scroll_by(mut s, by),
+        .Preview => {
+            s.props = false
+            open_preview(mut s)
+        }
+        .ToggleProps => {
+            if current(s).is_some() { s.props = !s.props }
+        }
+        .CopyPath => {
+            let p = if current(s).is_some() { current_path(s) } else { s.dir.clone() }
+            if clip_publish_text(p) { s.note = "copied path" } else { s.note = "wl-copy not available" }
+        }
+        .PinHere => {
+            let kept: Vec<Place> = []
+            let existed = false
+            for b in s.bookmarks {
+                if b.path == s.dir {
+                    existed = true
+                } else {
+                    kept.push(Place { name: b.name.clone(), path: b.path.clone() })
+                }
+            }
+            if !existed {
+                let name = if s.dir == "/" { "system /" } else { leaf(s.dir) }
+                kept.push(Place { name: move name, path: s.dir.clone() })
+                s.note = "pinned to places"
+            } else {
+                s.note = "removed from places"
+            }
+            s.bookmarks = move kept
+            if !s.wait { save_bookmarks(s.home, s.bookmarks) }
+        }
+        .Bookmark(i) => {
+            if i < s.bookmarks.len() {
+                enter(mut s, s.bookmarks[i].path.clone(), "")
+            }
+        }
+        .Unpin(i) => {
+            if i < s.bookmarks.len() {
+                let kept: Vec<Place> = []
+                for k in 0..s.bookmarks.len() {
+                    if k != i { kept.push(Place { name: s.bookmarks[k].name.clone(), path: s.bookmarks[k].path.clone() }) }
+                }
+                s.bookmarks = move kept
+                if !s.wait { save_bookmarks(s.home, s.bookmarks) }
+            }
+        }
+        .Refresh => {
+            let name = current_name(s)
+            reload(mut s, name)
+            s.note = "refreshed"
+        }
         .Drive(i) => open_drive(mut s, i),
         .Eject(i) => eject(mut s, i),
         .EjectHere => eject_here(mut s),
@@ -814,6 +1006,7 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
             if at < s.shown.len() {
                 move_to(mut s, at)
                 toggle_mark(mut s)
+                if s.picker.is_none() { offer_drag(mut s) }
             }
         }
         .MarkAll => {

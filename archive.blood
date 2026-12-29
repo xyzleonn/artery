@@ -39,8 +39,10 @@ fn compress(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     }
     let base = if picked.len() == 1 { "${leaf(picked[0])}.zip" } else { "archive.zip" }
     let target = std.path.join(s.dir, free_name(s.dir, base, false, []))
-    s.marks = []
     begin(mut s, .Zip, [Pair { from: s.dir.clone(), to: move target }], names, false)
+    if s.job.is_some() || s.wait {
+        s.marks = []
+    }
 }
 
 /// The local folder that `gio info` names for an address.

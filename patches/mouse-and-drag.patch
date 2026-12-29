@@ -1,74 +1,206 @@
 diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
-index ded7a31..828e93b 100644
+index ded7a31..950ace2 100644
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
-@@ -196,7 +196,27 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
+@@ -66,6 +66,9 @@ typedef struct WlClipOffer {
+     struct wl_data_offer *offer;
+     char                  mime[WL_CLIP_MIME_CAP];
+     int                   rank;
++    bool                  has_uri_list;
++    bool                  is_own_drag;
++    uint32_t              src_actions;
+ } WlClipOffer;
+ 
+ typedef struct WlClipState {
+@@ -88,6 +91,24 @@ typedef struct WlClipState {
+     uint8_t                       *pend;
+     size_t                         pend_len;
+     uint64_t                       pend_ns;
++    // Artery DnD state (per-window)
++    struct wl_shm                 *shm;
++    struct wl_surface             *dnd_icon;
++    struct wl_buffer              *dnd_icon_buf;
++    struct wl_data_source         *dnd_source;
++    char                          *dnd_data;
++    size_t                         dnd_len;
++    bool                           dnd_armed;
++    double                         dnd_from_x;
++    double                         dnd_from_y;
++    double                         dnd_at_x;
++    double                         dnd_at_y;
++    uint32_t                       dnd_serial;
++    uint32_t                       dnd_enter_serial;
++    uint32_t                       dnd_action;
++    uint32_t                       dnd_src_actions;
++    bool                           dnd_offer_has_uri;
++    bool                           dnd_offer_is_own;
+ } WlClipState;
+ 
+ static pthread_mutex_t g_wl_clip_mu = PTHREAD_MUTEX_INITIALIZER;
+@@ -116,6 +137,13 @@ static void wl_clip_clear_pend(WlClipState *cs) {
+ 
+ static void wl_clip_destroy_slot(WlClipState *cs) {
+     if (cs->src) { wl_data_source_destroy(cs->src); cs->src = NULL; }
++    if (cs->dnd_source) { wl_data_source_destroy(cs->dnd_source); cs->dnd_source = NULL; }
++    if (cs->dnd_icon) { wl_surface_destroy(cs->dnd_icon); cs->dnd_icon = NULL; }
++    if (cs->dnd_icon_buf) { wl_buffer_destroy(cs->dnd_icon_buf); cs->dnd_icon_buf = NULL; }
++    if (cs->shm) { wl_shm_destroy(cs->shm); cs->shm = NULL; }
++    free(cs->dnd_data);
++    cs->dnd_data = NULL;
++    cs->dnd_len = 0u;
+     if (cs->sel_offer) { wl_data_offer_destroy(cs->sel_offer); cs->sel_offer = NULL; }
+     if (cs->dnd_offer) { wl_data_offer_destroy(cs->dnd_offer); cs->dnd_offer = NULL; }
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+@@ -196,32 +224,84 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
      *rank_io = rk;
  }
  
-+// ---- Artery: drag and drop -------------------------------------------
-+// The app writes the files under a pressed row to artery-<pid>.drag (one URI per line).
-+// Moving with the button held then starts a Wayland drag of them. A drop on the window is
-+// written to artery-<pid>.drop ("own" or "other", then the URIs) for the app to carry out.
-+static struct wl_data_source *bf_source;
-+static char     bf_data[65536];
-+static size_t   bf_len;
-+static bool     bf_armed;
-+static double   bf_from_x, bf_from_y, bf_at_x, bf_at_y;
-+static uint32_t bf_serial, bf_action;
-+static struct wl_data_offer *bf_files;   // the last offer that carries files
++// ---- Artery: drag and drop (Wayland v3) ------------------------------
++// The app atomically writes the files under a pressed row to artery-<pid>.drag (one URI per line).
++// Moving with the button held starts a Wayland v3 drag offering text/uri-list and an internal
++// marker MIME (application/x-artery-drag) so self-drops are reliably distinguished from external
++// apps. A drop on the window is atomically written to artery-<pid>.drop ("own" or "other", then URIs).
++#define BF_OWN_MIME "application/x-artery-drag"
 +
 +static void bf_path(char *out, size_t cap, const char *ending) {
 +    const char *dir = getenv("XDG_RUNTIME_DIR");
-+    snprintf(out, cap, "%s/artery-%ld.%s", dir ? dir : "/tmp", (long)getpid(), ending);
++    if (!dir || dir[0] == '\0') dir = "/tmp";
++    snprintf(out, cap, "%s/artery-%ld.%s", dir, (long)getpid(), ending);
 +}
-+static void bf_dnd_motion(LinuxShell *s, wl_fixed_t x, wl_fixed_t y);
++static void bf_dnd_motion(WlClipState *cs, LinuxShell *s, wl_fixed_t x, wl_fixed_t y);
 +static void bf_dnd_drop(WlClipState *cs);
 +
++static void bf_apply_offer_actions(WlClipState *cs, struct wl_data_offer *id) {
++    if (!cs || !id || cs->mgr_ver < 3u || !cs->dnd_offer_has_uri) return;
++    uint32_t want = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
++    uint32_t pref = cs->dnd_offer_is_own ? WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
++    if (cs->dnd_src_actions != 0u && !(cs->dnd_src_actions & pref)) {
++        if (cs->dnd_src_actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) pref = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
++        else if (cs->dnd_src_actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) pref = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
++    }
++    wl_data_offer_set_actions(id, want, pref);
++}
++
  static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *mime) {
-+    if (mime && strcmp(mime, "text/uri-list") == 0) bf_files = offer;
      WlClipState *cs = (WlClipState *)d;
      if (!cs || !offer || !mime) return;
++    bool is_uri = strcmp(mime, "text/uri-list") == 0;
++    bool is_own = strcmp(mime, BF_OWN_MIME) == 0;
      for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
-@@ -210,7 +230,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
+         if (cs->pending_offers[i].offer == offer) {
++            if (is_uri) cs->pending_offers[i].has_uri_list = true;
++            if (is_own) cs->pending_offers[i].is_own_drag = true;
+             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
+             return;
+         }
+     }
++    if (cs->dnd_offer == offer) {
++        if (is_uri) cs->dnd_offer_has_uri = true;
++        if (is_own) cs->dnd_offer_is_own = true;
++        return;
++    }
+     if (cs->sel_offer == offer) {
+         wl_clip_record_mime(cs->sel_mime, WL_CLIP_MIME_CAP, &cs->sel_rank, mime);
      }
  }
- static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+-static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 -static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
-+static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; bf_action = a; }
++static void wl_clip_offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) {
++    WlClipState *cs = (WlClipState *)d;
++    if (!cs || !o) return;
++    for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
++        if (cs->pending_offers[i].offer == o) { cs->pending_offers[i].src_actions = a; return; }
++    }
++    if (cs->dnd_offer == o) {
++        cs->dnd_src_actions = a;
++        bf_apply_offer_actions(cs, o);
++        if (cs->owner && ((LinuxShell *)cs->owner)->wl_dpy) (void)wl_display_flush(((LinuxShell *)cs->owner)->wl_dpy);
++    }
++}
++static void wl_clip_offer_action(void *d, struct wl_data_offer *o, uint32_t a) {
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->dnd_offer == o) cs->dnd_action = a;
++}
  static const struct wl_data_offer_listener wl_clip_offer_l = {
      .offer = wl_clip_offer_ev,
      .source_actions = wl_clip_offer_src_actions,
-@@ -249,14 +269,19 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
+     .action = wl_clip_offer_action,
+ };
+ 
+-static bool wl_clip_take_pending(WlClipState *cs, struct wl_data_offer *id, char *mime_out, int *rank_out) {
++static bool wl_clip_take_pending(WlClipState *cs, struct wl_data_offer *id, char *mime_out, int *rank_out, bool *has_uri_out, bool *is_own_out, uint32_t *src_actions_out) {
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+         if (cs->pending_offers[i].offer == id) {
+             if (mime_out) memcpy(mime_out, cs->pending_offers[i].mime, WL_CLIP_MIME_CAP);
+             if (rank_out) *rank_out = cs->pending_offers[i].rank;
++            if (has_uri_out) *has_uri_out = cs->pending_offers[i].has_uri_list;
++            if (is_own_out) *is_own_out = cs->pending_offers[i].is_own_drag;
++            if (src_actions_out) *src_actions_out = cs->pending_offers[i].src_actions;
+             memset(&cs->pending_offers[i], 0, sizeof(cs->pending_offers[i]));
+             return true;
+         }
+@@ -249,29 +329,64 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
  }
  
  static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
 -    (void)dev; (void)sf; (void)x; (void)y;
 +    (void)dev; (void)sf;
-+    bf_action = 0u;
      WlClipState *cs = (WlClipState *)d;
      if (!cs) { if (id) wl_data_offer_destroy(id); return; }
      if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
      cs->dnd_offer = id;
++    cs->dnd_enter_serial = ser;
++    cs->dnd_action = 0u;
++    cs->dnd_src_actions = 0u;
++    cs->dnd_offer_has_uri = false;
++    cs->dnd_offer_is_own = false;
      if (id) {
-         (void)wl_clip_take_pending(cs, id, NULL, NULL);
+-        (void)wl_clip_take_pending(cs, id, NULL, NULL);
 -        wl_data_offer_accept(id, ser, NULL);
-+        wl_data_offer_accept(id, ser, id == bf_files ? "text/uri-list" : NULL);
-+        if (cs->mgr_ver >= 3u && id == bf_files) {
-+            wl_data_offer_set_actions(id, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++        (void)wl_clip_take_pending(cs, id, NULL, NULL, &cs->dnd_offer_has_uri, &cs->dnd_offer_is_own, &cs->dnd_src_actions);
++        wl_data_offer_accept(id, ser, cs->dnd_offer_has_uri ? "text/uri-list" : NULL);
++        bf_apply_offer_actions(cs, id);
++        if (cs->owner) {
++            LinuxShell *owner = (LinuxShell *)cs->owner;
++            if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++            bf_dnd_motion(cs, owner, x, y);
 +        }
-+        if (cs->owner) bf_dnd_motion((LinuxShell *)cs->owner, x, y);
      }
  }
  
-@@ -269,9 +294,14 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+     (void)dev;
+     WlClipState *cs = (WlClipState *)d;
+-    if (cs && cs->dnd_offer) {
++    if (!cs) return;
++    if (cs->dnd_offer) {
+         wl_data_offer_destroy(cs->dnd_offer);
+         cs->dnd_offer = NULL;
      }
++    cs->dnd_offer_has_uri = false;
++    cs->dnd_offer_is_own = false;
++    cs->dnd_action = 0u;
++    cs->dnd_src_actions = 0u;
++    if (cs->owner) {
++        LinuxShell *owner = (LinuxShell *)cs->owner;
++        if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++        push_point(owner, EV_MOVE, xkb_mods(owner->xkb_st), -1.0, -1.0);
++    }
  }
  static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
 -    (void)d; (void)dev; (void)tm; (void)x; (void)y;
 +    (void)dev; (void)tm;
 +    WlClipState *cs = (WlClipState *)d;
-+    if (cs && cs->owner) bf_dnd_motion((LinuxShell *)cs->owner, x, y);
++    if (!cs) return;
++    if (cs->dnd_offer) {
++        wl_data_offer_accept(cs->dnd_offer, cs->dnd_enter_serial, cs->dnd_offer_has_uri ? "text/uri-list" : NULL);
++        bf_apply_offer_actions(cs, cs->dnd_offer);
++    }
++    if (cs->owner) {
++        LinuxShell *owner = (LinuxShell *)cs->owner;
++        if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++        bf_dnd_motion(cs, owner, x, y);
++    }
 +}
 +static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
 +    (void)dev;
@@ -78,23 +210,267 @@ index ded7a31..828e93b 100644
  
  static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
      (void)dev;
-@@ -533,12 +563,117 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+@@ -284,7 +399,7 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
+     wl_clip_clear_pend(cs);
+     if (id) {
+         cs->sel_offer = id;
+-        (void)wl_clip_take_pending(cs, id, cs->sel_mime, &cs->sel_rank);
++        (void)wl_clip_take_pending(cs, id, cs->sel_mime, &cs->sel_rank, NULL, NULL, NULL);
+     }
+     if (!cs->owns_sel) {
+         cs->has_local = false;
+@@ -533,12 +648,423 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
      return 1uLL;
  }
  
-+static void bf_source_done(struct wl_data_source *src) {
-+    if (src == bf_source) bf_source = NULL;
-+    wl_data_source_destroy(src);
++static void bf_destroy_drag_icon(WlClipState *cs) {
++    if (!cs) return;
++    if (cs->dnd_icon) { wl_surface_destroy(cs->dnd_icon); cs->dnd_icon = NULL; }
++    if (cs->dnd_icon_buf) { wl_buffer_destroy(cs->dnd_icon_buf); cs->dnd_icon_buf = NULL; }
++}
++
++// Compact 5x7 uppercase/ASCII bitmap glyphs for the floating Wayland drag card.
++static void bf_glyph_5x7(char ch, uint8_t rows[7]) {
++    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
++    static const uint8_t blank[7] = {0,0,0,0,0,0,0};
++    memcpy(rows, blank, 7);
++    switch (ch) {
++        case 'A': { uint8_t g[7]={0x0e,0x11,0x11,0x1f,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
++        case 'B': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e}; memcpy(rows,g,7); break; }
++        case 'C': { uint8_t g[7]={0x0e,0x11,0x10,0x10,0x10,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case 'D': { uint8_t g[7]={0x1c,0x12,0x11,0x11,0x11,0x12,0x1c}; memcpy(rows,g,7); break; }
++        case 'E': { uint8_t g[7]={0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f}; memcpy(rows,g,7); break; }
++        case 'F': { uint8_t g[7]={0x1f,0x10,0x10,0x1e,0x10,0x10,0x10}; memcpy(rows,g,7); break; }
++        case 'G': { uint8_t g[7]={0x0e,0x11,0x10,0x17,0x11,0x11,0x0f}; memcpy(rows,g,7); break; }
++        case 'H': { uint8_t g[7]={0x11,0x11,0x11,0x1f,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
++        case 'I': { uint8_t g[7]={0x0e,0x04,0x04,0x04,0x04,0x04,0x0e}; memcpy(rows,g,7); break; }
++        case 'J': { uint8_t g[7]={0x07,0x02,0x02,0x02,0x12,0x12,0x0c}; memcpy(rows,g,7); break; }
++        case 'K': { uint8_t g[7]={0x11,0x12,0x14,0x18,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
++        case 'L': { uint8_t g[7]={0x10,0x10,0x10,0x10,0x10,0x10,0x1f}; memcpy(rows,g,7); break; }
++        case 'M': { uint8_t g[7]={0x11,0x1b,0x15,0x15,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
++        case 'N': { uint8_t g[7]={0x11,0x19,0x15,0x13,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
++        case 'O': { uint8_t g[7]={0x0e,0x11,0x11,0x11,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case 'P': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x10,0x10,0x10}; memcpy(rows,g,7); break; }
++        case 'Q': { uint8_t g[7]={0x0e,0x11,0x11,0x11,0x15,0x12,0x0d}; memcpy(rows,g,7); break; }
++        case 'R': { uint8_t g[7]={0x1e,0x11,0x11,0x1e,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
++        case 'S': { uint8_t g[7]={0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}; memcpy(rows,g,7); break; }
++        case 'T': { uint8_t g[7]={0x1f,0x04,0x04,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
++        case 'U': { uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case 'V': { uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x0a,0x04}; memcpy(rows,g,7); break; }
++        case 'W': { uint8_t g[7]={0x11,0x11,0x11,0x15,0x15,0x1b,0x11}; memcpy(rows,g,7); break; }
++        case 'X': { uint8_t g[7]={0x11,0x11,0x0a,0x04,0x0a,0x11,0x11}; memcpy(rows,g,7); break; }
++        case 'Y': { uint8_t g[7]={0x11,0x11,0x0a,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
++        case 'Z': { uint8_t g[7]={0x1f,0x01,0x02,0x04,0x08,0x10,0x1f}; memcpy(rows,g,7); break; }
++        case '0': { uint8_t g[7]={0x0e,0x11,0x13,0x15,0x19,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case '1': { uint8_t g[7]={0x04,0x0c,0x04,0x04,0x04,0x04,0x0e}; memcpy(rows,g,7); break; }
++        case '2': { uint8_t g[7]={0x0e,0x11,0x01,0x06,0x08,0x10,0x1f}; memcpy(rows,g,7); break; }
++        case '3': { uint8_t g[7]={0x1e,0x01,0x01,0x0e,0x01,0x01,0x1e}; memcpy(rows,g,7); break; }
++        case '4': { uint8_t g[7]={0x02,0x06,0x0a,0x12,0x1f,0x02,0x02}; memcpy(rows,g,7); break; }
++        case '5': { uint8_t g[7]={0x1f,0x10,0x1e,0x01,0x01,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case '6': { uint8_t g[7]={0x06,0x08,0x10,0x1e,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case '7': { uint8_t g[7]={0x1f,0x01,0x02,0x04,0x08,0x08,0x08}; memcpy(rows,g,7); break; }
++        case '8': { uint8_t g[7]={0x0e,0x11,0x11,0x0e,0x11,0x11,0x0e}; memcpy(rows,g,7); break; }
++        case '9': { uint8_t g[7]={0x0e,0x11,0x11,0x0f,0x01,0x02,0x0c}; memcpy(rows,g,7); break; }
++        case '.': { uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x0c,0x0c}; memcpy(rows,g,7); break; }
++        case '-': { uint8_t g[7]={0x00,0x00,0x00,0x1f,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
++        case '_': { uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x00,0x1f}; memcpy(rows,g,7); break; }
++        case '/': { uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; memcpy(rows,g,7); break; }
++        case '(': { uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; memcpy(rows,g,7); break; }
++        case ')': { uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; memcpy(rows,g,7); break; }
++        case '+': { uint8_t g[7]={0x00,0x04,0x04,0x1f,0x04,0x04,0x00}; memcpy(rows,g,7); break; }
++        case ' ': break;
++        default:  { uint8_t g[7]={0x00,0x00,0x0e,0x0e,0x0e,0x00,0x00}; memcpy(rows,g,7); break; }
++    }
++}
++
++static int bf_hex_val(char c) {
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++
++// Extracts a short display label from the URI list: either the filename or "N ITEMS".
++static void bf_drag_label(const char *data, size_t len, char *out, size_t cap, int *count_out) {
++    int count = 0;
++    const char *first_start = NULL;
++    size_t first_len = 0u;
++    size_t i = 0u;
++    while (i < len) {
++        size_t s = i;
++        while (i < len && data[i] != '\n' && data[i] != '\r') i++;
++        size_t l = i - s;
++        if (l > 7u && strncmp(data + s, "file://", 7u) == 0) {
++            if (count == 0) { first_start = data + s; first_len = l; }
++            count++;
++        }
++        while (i < len && (data[i] == '\n' || data[i] == '\r')) i++;
++    }
++    if (count_out) *count_out = count;
++    if (count > 1) {
++        snprintf(out, cap, "%d ITEMS", count);
++        return;
++    }
++    if (!first_start || first_len == 0u) {
++        snprintf(out, cap, "FILE");
++        return;
++    }
++    // Find leaf after last '/'
++    size_t leaf = first_len;
++    for (size_t k = first_len; k > 0u; k--) {
++        if (first_start[k - 1u] == '/') { leaf = k; break; }
++    }
++    size_t o = 0u;
++    for (size_t k = leaf; k < first_len && o + 1u < cap; k++) {
++        if (first_start[k] == '%' && k + 2u < first_len) {
++            int hi = bf_hex_val(first_start[k + 1u]);
++            int lo = bf_hex_val(first_start[k + 2u]);
++            if (hi >= 0 && lo >= 0) {
++                out[o++] = (char)((hi << 4) | lo);
++                k += 2u;
++                continue;
++            }
++        }
++        out[o++] = first_start[k];
++    }
++    out[o] = '\0';
++    if (o > 22u && cap > 22u) {
++        out[19] = '.'; out[20] = '.'; out[21] = '.'; out[22] = '\0';
++    }
++}
++
++// Builds a sharp Artery-styled floating card (wl_surface + wl_shm buffer) for visual drag feedback.
++static struct wl_surface *bf_create_drag_icon(LinuxShell *s, WlClipState *cs) {
++    if (!s || !cs || !s->wl_comp || !cs->shm || !cs->dnd_data || cs->dnd_len == 0u) return NULL;
++    bf_destroy_drag_icon(cs);
++    char label[48];
++    int count = 1;
++    bf_drag_label(cs->dnd_data, cs->dnd_len, label, sizeof(label), &count);
++    size_t nch = strlen(label);
++    int w = (int)(44 + nch * 12 + 16);
++    if (w < 130) w = 130;
++    if (w > 320) w = 320;
++    int h = 38;
++    int stride = w * 4;
++    size_t bytes = (size_t)stride * (size_t)h;
++
++    char tmpl[PATH_MAX];
++    const char *dir = getenv("XDG_RUNTIME_DIR");
++    if (!dir || dir[0] == '\0') dir = "/tmp";
++    snprintf(tmpl, sizeof(tmpl), "%s/artery-drag-icon-XXXXXX", dir);
++    int fd = mkstemp(tmpl);
++    if (fd < 0) return NULL;
++    unlink(tmpl);
++    if (ftruncate(fd, (off_t)bytes) != 0) { close(fd); return NULL; }
++    uint32_t *px = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    if (px == MAP_FAILED) { close(fd); return NULL; }
++
++    // Premultiplied ARGB8888: #141312 @ ~94% alpha, #dc1f3a accent, #f2f0eb text.
++    const uint32_t BG     = 0xee131211u;
++    const uint32_t RED    = 0xffdc1f3au;
++    const uint32_t PAPER  = 0xfff2f0ebu;
++    const uint32_t MUTED  = 0xff9e9a94u;
++    for (int y = 0; y < h; y++) {
++        for (int x = 0; x < w; x++) {
++            uint32_t c = BG;
++            if (x == 0 || y == 0 || x == w - 1 || y == h - 1) c = RED;
++            else if (x < 5) c = RED;
++            px[y * w + x] = c;
++        }
++    }
++    // Draw sharp file (or stacked files) icon at x=14..28, y=10..27
++    if (count > 1) {
++        for (int y = 9; y <= 23; y++) {
++            for (int x = 18; x <= 30; x++) {
++                if (x == 18 || x == 30 || y == 9 || y == 23) px[y * w + x] = MUTED;
++            }
++        }
++    }
++    for (int y = 12; y <= 26; y++) {
++        for (int x = 14; x <= 26; x++) {
++            if (x == 14 || x == 26 || y == 12 || y == 26) px[y * w + x] = RED;
++            else if (y == 16 && x >= 17 && x <= 23) px[y * w + x] = PAPER;
++            else if (y == 20 && x >= 17 && x <= 21) px[y * w + x] = MUTED;
++        }
++    }
++    // Draw 2x-scaled 5x7 label text starting at x=38, y=12
++    int cx = 38;
++    for (size_t i = 0; i < nch && cx + 10 < w - 8; i++) {
++        uint8_t rows[7];
++        bf_glyph_5x7(label[i], rows);
++        for (int r = 0; r < 7; r++) {
++            for (int b = 0; b < 5; b++) {
++                if (rows[r] & (1u << (4 - b))) {
++                    int py = 12 + r * 2;
++                    int px0 = cx + b * 2;
++                    px[py * w + px0] = PAPER;
++                    px[py * w + px0 + 1] = PAPER;
++                    px[(py + 1) * w + px0] = PAPER;
++                    px[(py + 1) * w + px0 + 1] = PAPER;
++                }
++            }
++        }
++        cx += 12;
++    }
++    munmap(px, bytes);
++
++    struct wl_shm_pool *pool = wl_shm_create_pool(cs->shm, fd, (int32_t)bytes);
++    close(fd);
++    if (!pool) return NULL;
++    cs->dnd_icon_buf = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
++    wl_shm_pool_destroy(pool);
++    if (!cs->dnd_icon_buf) return NULL;
++
++    cs->dnd_icon = wl_compositor_create_surface(s->wl_comp);
++    if (!cs->dnd_icon) {
++        wl_buffer_destroy(cs->dnd_icon_buf);
++        cs->dnd_icon_buf = NULL;
++        return NULL;
++    }
++    wl_surface_attach(cs->dnd_icon, cs->dnd_icon_buf, 10, 10);
++    wl_surface_damage(cs->dnd_icon, 0, 0, w, h);
++    wl_surface_commit(cs->dnd_icon);
++    return cs->dnd_icon;
++}
++
++static void bf_source_done(WlClipState *cs, struct wl_data_source *src) {
++    if (cs && src == cs->dnd_source) {
++        cs->dnd_source = NULL;
++        bf_destroy_drag_icon(cs);
++    }
++    if (src) wl_data_source_destroy(src);
 +}
 +static void bf_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
 +static void bf_ds_send(void *d, struct wl_data_source *src, const char *mime, int32_t fd) {
-+    (void)d; (void)src; (void)mime;
-+    wl_clip_write_fd(fd, (const uint8_t *)bf_data, bf_len);
++    (void)src;
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && fd >= 0) {
++        if (mime && strcmp(mime, BF_OWN_MIME) == 0) {
++            wl_clip_write_fd(fd, (const uint8_t *)"1", 1u);
++        } else if (mime && strcmp(mime, "x-special/gnome-copied-files") == 0 && cs->dnd_data && cs->dnd_len > 0u) {
++            uint8_t *tmp = malloc(5u + cs->dnd_len);
++            if (tmp) {
++                memcpy(tmp, "copy\n", 5u);
++                size_t out = 5u;
++                for (size_t i = 0; i < cs->dnd_len; i++) {
++                    if (cs->dnd_data[i] != '\r') tmp[out++] = (uint8_t)cs->dnd_data[i];
++                }
++                if (out > 5u && tmp[out - 1u] == '\n') out--;
++                wl_clip_write_fd(fd, tmp, out);
++                free(tmp);
++            }
++        } else if (cs->dnd_data && cs->dnd_len > 0u) {
++            wl_clip_write_fd(fd, (const uint8_t *)cs->dnd_data, cs->dnd_len);
++        }
++    }
 +    if (fd >= 0) close(fd);
 +}
-+static void bf_ds_cancelled(void *d, struct wl_data_source *src) { (void)d; bf_source_done(src); }
-+static void bf_ds_drop(void *d, struct wl_data_source *src) { (void)d; (void)src; }
-+static void bf_ds_finished(void *d, struct wl_data_source *src) { (void)d; bf_source_done(src); }
++static void bf_ds_cancelled(void *d, struct wl_data_source *src) { bf_source_done((WlClipState *)d, src); }
++static void bf_ds_drop(void *d, struct wl_data_source *src) {
++    WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->mgr_ver < 3u) bf_source_done(cs, src);
++}
++static void bf_ds_finished(void *d, struct wl_data_source *src) { bf_source_done((WlClipState *)d, src); }
 +static void bf_ds_action(void *d, struct wl_data_source *src, uint32_t a) { (void)d; (void)src; (void)a; }
 +static const struct wl_data_source_listener bf_ds_l = {
 +    .target = bf_ds_target, .send = bf_ds_send, .cancelled = bf_ds_cancelled,
@@ -103,87 +479,158 @@ index ded7a31..828e93b 100644
 +
 +// The button went down: forget what the last press was on.
 +static void bf_press(LinuxShell *s, uint32_t serial) {
++    WlClipState *cs = wl_clip_find(s);
++    if (!cs) return;
 +    char path[PATH_MAX];
 +    bf_path(path, sizeof(path), "drag");
 +    unlink(path);
-+    bf_armed = true;
-+    bf_serial = serial;
-+    bf_from_x = s->ptr_x;
-+    bf_from_y = s->ptr_y;
++    cs->dnd_armed = true;
++    cs->dnd_serial = serial;
++    cs->dnd_from_x = s->ptr_x;
++    cs->dnd_from_y = s->ptr_y;
 +}
 +
 +// True once a drag has started; the compositor then owns the pointer.
-+static bool bf_maybe_drag(LinuxShell *s) {
-+    if (!bf_armed || !s->ptr_down) return false;
-+    double dx = s->ptr_x - bf_from_x, dy = s->ptr_y - bf_from_y;
-+    if (dx * dx + dy * dy < 64.0) return false;
++static bool bf_maybe_drag(LinuxShell *s, bool force) {
 +    WlClipState *cs = wl_clip_find(s);
-+    if (!cs || !cs->mgr || !cs->dev) return false;
++    if (!cs || !cs->dnd_armed || !s->ptr_down || !s->wl_surf || !cs->mgr || !cs->dev) return false;
++    if (!force) {
++        double dx = s->ptr_x - cs->dnd_from_x, dy = s->ptr_y - cs->dnd_from_y;
++        if (dx * dx + dy * dy < 36.0) return false;
++    }
 +    char path[PATH_MAX];
 +    bf_path(path, sizeof(path), "drag");
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return false;   // not pressed on a file (or the app has not answered yet)
-+    bf_len = fread(bf_data, 1u, sizeof(bf_data), f);
++    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
++    long sz = ftell(f);
++    if (sz <= 0 || (size_t)sz > WL_CLIP_MAX) { fclose(f); cs->dnd_armed = false; return false; }
++    rewind(f);
++    char *buf = malloc((size_t)sz);
++    if (!buf) { fclose(f); return false; }
++    size_t got = fread(buf, 1u, (size_t)sz, f);
 +    fclose(f);
-+    bf_armed = false;
-+    if (bf_len == 0u) return false;
-+    if (bf_source) wl_data_source_destroy(bf_source);
-+    bf_source = wl_data_device_manager_create_data_source(cs->mgr);
-+    if (!bf_source) return false;
-+    wl_data_source_add_listener(bf_source, &bf_ds_l, NULL);
-+    wl_data_source_offer(bf_source, "text/uri-list");
-+    if (cs->mgr_ver >= 3u) wl_data_source_set_actions(bf_source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-+    wl_data_device_start_drag(cs->dev, bf_source, s->wl_surf, NULL, bf_serial);
++    if (got == 0u) { free(buf); return false; }
++    free(cs->dnd_data);
++    cs->dnd_data = buf;
++    cs->dnd_len = got;
++    cs->dnd_armed = false;
++    if (cs->dnd_source) { wl_data_source_destroy(cs->dnd_source); cs->dnd_source = NULL; }
++    cs->dnd_source = wl_data_device_manager_create_data_source(cs->mgr);
++    if (!cs->dnd_source) return false;
++    wl_data_source_add_listener(cs->dnd_source, &bf_ds_l, cs);
++    wl_data_source_offer(cs->dnd_source, "text/uri-list");
++    wl_data_source_offer(cs->dnd_source, "x-special/gnome-copied-files");
++    wl_data_source_offer(cs->dnd_source, "text/plain;charset=utf-8");
++    wl_data_source_offer(cs->dnd_source, "text/plain");
++    wl_data_source_offer(cs->dnd_source, BF_OWN_MIME);
++    if (cs->mgr_ver >= 3u) {
++        wl_data_source_set_actions(cs->dnd_source,
++            WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
++    }
++    struct wl_surface *icon = bf_create_drag_icon(s, cs);
++    wl_data_device_start_drag(cs->dev, cs->dnd_source, s->wl_surf, icon, cs->dnd_serial);
++    if (s->wl_dpy) (void)wl_display_flush(s->wl_dpy);
 +    // Let go outside the window, so nothing is clicked and nothing stays held.
 +    s->ptr_down = false;
 +    push_point(s, EV_UP, 0u, -1.0, -1.0);
 +    return true;
 +}
 +
-+static void bf_dnd_motion(LinuxShell *s, wl_fixed_t x, wl_fixed_t y) {
++static void bf_dnd_motion(WlClipState *cs, LinuxShell *s, wl_fixed_t x, wl_fixed_t y) {
 +    double us = (double)ui_scale_of(s);
-+    bf_at_x = wl_fixed_to_double(x) / us;
-+    bf_at_y = wl_fixed_to_double(y) / us;
-+    push_point(s, EV_MOVE, 0u, bf_at_x, bf_at_y);
++    cs->dnd_at_x = wl_fixed_to_double(x) / us;
++    cs->dnd_at_y = wl_fixed_to_double(y) / us;
++    push_point(s, EV_MOVE, xkb_mods(s->xkb_st), cs->dnd_at_x, cs->dnd_at_y);
 +}
 +
 +static void bf_dnd_drop(WlClipState *cs) {
-+    if (!cs->dnd_offer || !cs->owner || cs->dnd_offer != bf_files) return;
-+    bool own = bf_source != NULL;
-+    static char got[65536];
++    if (!cs || !cs->dnd_offer || !cs->owner) return;
++    LinuxShell *owner = (LinuxShell *)cs->owner;
++    if (!cs->dnd_offer_has_uri) {
++        wl_data_offer_destroy(cs->dnd_offer);
++        cs->dnd_offer = NULL;
++        cs->dnd_action = 0u;
++        cs->dnd_src_actions = 0u;
++        if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++        return;
++    }
++    bool own = cs->dnd_offer_is_own && cs->dnd_source != NULL && cs->dnd_data != NULL && cs->dnd_len > 0u;
++    uint8_t *got = NULL;
 +    size_t n = 0u;
 +    if (own) {
-+        // Reading our own offer would wait for ourselves, so take the data directly.
-+        n = bf_len;
-+        memcpy(got, bf_data, n);
++        got = malloc(cs->dnd_len);
++        if (got) {
++            memcpy(got, cs->dnd_data, cs->dnd_len);
++            n = cs->dnd_len;
++        }
 +    } else {
 +        int fds[2];
 +        if (pipe(fds) == 0) {
++            int rfl = fcntl(fds[0], F_GETFL, 0);
++            if (rfl >= 0) (void)fcntl(fds[0], F_SETFL, rfl | O_NONBLOCK);
++            for (int i = 0; i < 2; i++) {
++                int fdfl = fcntl(fds[i], F_GETFD, 0);
++                if (fdfl >= 0) (void)fcntl(fds[i], F_SETFD, fdfl | FD_CLOEXEC);
++            }
 +            wl_data_offer_receive(cs->dnd_offer, "text/uri-list", fds[1]);
 +            close(fds[1]);
-+            wl_display_flush(((LinuxShell *)cs->owner)->wl_dpy);
-+            struct pollfd pf = { .fd = fds[0], .events = POLLIN };
-+            while (n < sizeof(got) && poll(&pf, 1, 500) > 0) {
-+                ssize_t r = read(fds[0], got + n, sizeof(got) - n);
-+                if (r <= 0) break;
-+                n += (size_t)r;
++            if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++            size_t cap = 0u;
++            uint64_t deadline = mono_ns() + WL_CLIP_HARD_TIMEOUT_NS;
++            for (;;) {
++                uint64_t now = mono_ns();
++                if (now >= deadline) break;
++                int rem = (int)((deadline - now + 999999uLL) / 1000000uLL);
++                if (rem > 50) rem = 50;
++                struct pollfd pf = { .fd = fds[0], .events = POLLIN };
++                int pr = poll(&pf, 1, rem);
++                if (pr < 0 && errno == EINTR) continue;
++                if (pr <= 0) break;
++                if (pf.revents & (POLLERR | POLLNVAL)) break;
++                bool eof = false;
++                for (;;) {
++                    if (n >= WL_CLIP_MAX) { eof = true; break; }
++                    if (cap - n < 4096u) {
++                        size_t ncap = cap > 0u ? cap * 2u : 4096u;
++                        if (ncap > WL_CLIP_MAX) ncap = WL_CLIP_MAX;
++                        uint8_t *nb = realloc(got, ncap);
++                        if (!nb) { eof = true; break; }
++                        got = nb;
++                        cap = ncap;
++                    }
++                    ssize_t r = read(fds[0], got + n, cap - n);
++                    if (r > 0) { n += (size_t)r; continue; }
++                    if (r == 0) { eof = true; break; }
++                    if (errno == EINTR) continue;
++                    break;
++                }
++                if (eof) break;
 +            }
 +            close(fds[0]);
 +        }
 +    }
-+    if (cs->mgr_ver >= 3u && bf_action != 0u) wl_data_offer_finish(cs->dnd_offer);
++    if (cs->mgr_ver >= 3u && cs->dnd_action != 0u) wl_data_offer_finish(cs->dnd_offer);
 +    wl_data_offer_destroy(cs->dnd_offer);
 +    cs->dnd_offer = NULL;
-+    bf_files = NULL;
-+    char path[PATH_MAX], part[PATH_MAX];
-+    bf_path(path, sizeof(path), "drop");
-+    bf_path(part, sizeof(part), "drop.part");
-+    FILE *f = fopen(part, "wb");
-+    if (!f) return;
-+    fputs(own ? "own\n" : "other\n", f);
-+    fwrite(got, 1u, n, f);
-+    if (fclose(f) == 0) (void)rename(part, path);
-+    push_point((LinuxShell *)cs->owner, EV_MOVE, 0u, bf_at_x, bf_at_y);
++    cs->dnd_offer_has_uri = false;
++    cs->dnd_offer_is_own = false;
++    cs->dnd_action = 0u;
++    cs->dnd_src_actions = 0u;
++    if (owner->wl_dpy) (void)wl_display_flush(owner->wl_dpy);
++    if (got && n > 0u) {
++        char path[PATH_MAX], part[PATH_MAX];
++        bf_path(path, sizeof(path), "drop");
++        bf_path(part, sizeof(part), "drop.part");
++        FILE *f = fopen(part, "wb");
++        if (f) {
++            fputs(own ? "own\n" : "other\n", f);
++            fwrite(got, 1u, n, f);
++            if (fclose(f) == 0) (void)rename(part, path);
++        }
++    }
++    free(got);
++    push_point(owner, EV_MOVE, xkb_mods(owner->xkb_st), cs->dnd_at_x, cs->dnd_at_y);
 +}
 +
  static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
@@ -196,20 +643,34 @@ index ded7a31..828e93b 100644
      (void)apply_cursor(s, s->cur_kind);
      double us = (double)ui_scale_of(s);
      s->ptr_x = wl_fixed_to_double(x) / us;
-@@ -566,6 +701,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+@@ -549,6 +1075,9 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
+ // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
+ // not while the button is down, when the move would drag what it holds there.
+ static void pointer_left(LinuxShell *s) {
++    if (s->ptr_down && bf_maybe_drag(s, true)) return;
++    WlClipState *cs = wl_clip_find(s);
++    if (cs) cs->dnd_armed = false;
+     bool dragging = s->ptr_down;
+     s->ptr_inside = false;
+     s->ptr_down = false;
+@@ -566,6 +1095,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
      double us = (double)ui_scale_of(s);
      s->ptr_x = wl_fixed_to_double(x) / us;
      s->ptr_y = wl_fixed_to_double(y) / us;
-+    if (bf_maybe_drag(s)) return;
++    if (bf_maybe_drag(s, false)) return;
      push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
  }
  // A press and a release carry the point they happened at, so the host can tell a click from a drag.
-@@ -575,7 +711,14 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+@@ -575,7 +1105,18 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
      if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
      if (button == 0x110u) {
          s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
-+        if (s->ptr_down) bf_press(s, ser);
-+        else bf_armed = false;
++        if (s->ptr_down) {
++            bf_press(s, ser);
++        } else {
++            WlClipState *cs = wl_clip_find(s);
++            if (cs) cs->dnd_armed = false;
++        }
          push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
 +    } else if (button == 0x111u || button == 0x112u) {
 +        // Right and middle: bits 16..17 of the modifiers name the button (BUTTON_SHIFT).
@@ -219,3 +680,20 @@ index ded7a31..828e93b 100644
      }
  }
  // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+@@ -911,10 +1452,15 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
+     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
+         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+ #endif
++    } else if (strcmp(iface, wl_shm_interface.name) == 0) {
++        WlClipState *cs = wl_clip_find(s);
++        if (cs && !cs->shm) {
++            cs->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1u);
++        }
+     } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+         WlClipState *cs = wl_clip_find(s);
+         if (cs && !cs->mgr) {
+-            uint32_t bind_ver = ver < 2u ? ver : 2u;
++            uint32_t bind_ver = ver < 3u ? ver : 3u;
+             cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
+             if (cs->mgr) {
+                 cs->mgr_ver = bind_ver;

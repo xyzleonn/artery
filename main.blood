@@ -40,20 +40,32 @@ fn thumb_dir(home: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// Puts finished copies on the graphics card, a few per frame. True if any arrived.
+/// Keeps GPU texture count strictly below wgpu_linux.c's MAX_IMAGES (256) with logo reserve.
 fn load_pictures(mut s: State, window: u64) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
     if window == 0 { return false }
-    if s.pictures.len() > 300 {
-        s.pictures.for_each { _file, p => let _ = ui.WindowHost.release_image(window, p.id.raw.to_u64()) }
-        s.pictures = Map.new()
+    if s.pictures.len() >= 200 {
+        let keep: Map<str, Picture> = Map.new()
+        let wanted_files: Vec<str> = []
+        for w in s.wanted { wanted_files.push(w.file.clone()) }
+        s.pictures.for_each { file, p =>
+            if wanted_files.contains(file) {
+                keep.insert(file.clone(), p)
+            } else {
+                let _ = ui.WindowHost.release_image(window, p.id.raw.to_u64())
+            }
+        }
+        s.pictures = move keep
     }
     let loaded: u64 = 0
     for w in s.wanted {
-        if loaded == 4 { break }
+        if loaded == 4 || s.pictures.len() >= 240 { break }
         if s.pictures.contains(w.file) || s.failed.contains(w.file) || !taken(w.file) { continue }
         if read_thumb(w.file) is .Some(img) {
             let id = ui.WindowHost.image(window, 0, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
-            s.pictures.insert(w.file.clone(), Picture { id: ui.ImageId { raw: id.to_u32() }, w: img.w.to_f32(), h: img.h.to_f32() })
-            loaded += 1
+            if id != 0 {
+                s.pictures.insert(w.file.clone(), Picture { id: ui.ImageId { raw: id.to_u32() }, w: img.w.to_f32(), h: img.h.to_f32() })
+                loaded += 1
+            }
         } else {
             s.failed.push(w.file.clone())
         }
@@ -76,8 +88,18 @@ pub fn main() -> u8 {
             } else {
                 args[0].clone()
             }
-            let start = if reveal { Pair { from: parent_of(path), to: leaf(path) } } else { start_at(path, cwd) }
-            let state = State { hidden: reveal && start.to.starts_with("."), picker: move picker, places: find_places(home), pid: own_pid(), home: home.clone(), run_dir: std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", cache: thumb_dir(home) }
+            let start = if reveal {
+                let raw = if path.starts_with("file://") { uri_to_path(path) ?? path.clone() } else { path.clone() }
+                let full = if raw.starts_with("/") { raw.clone() } else { std.path.join(cwd, raw) }
+                let tidy = std.path.normalize(full)
+                if tidy == "/" { Pair { from: "/", to: "" } } else { Pair { from: parent_of(tidy), to: leaf(tidy) } }
+            } else {
+                start_at(path, cwd)
+            }
+            let xdg_run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+            let run_dir = if xdg_run.is_empty() { "/tmp" } else { xdg_run }
+            let state = State { hidden: reveal && start.to.starts_with("."), picker: move picker, places: find_places(home), bookmarks: load_bookmarks(home), pid: own_pid(), home: home.clone(), run_dir: move run_dir, cache: thumb_dir(home) }
+            defer clear_drag_files(state)
             enter(mut state, start.from.clone(), start.to.clone())
             if state.dir == "/" && state.entries.is_empty() {
                 enter(mut state, move home, "")
@@ -108,18 +130,29 @@ pub fn main() -> u8 {
                     // Twice the size it is shown at, for sharp edges on dense screens.
                     let pixels = logo_pixels(60)
                     let id = ui.WindowHost.image(window, 0, pixels.view_of(), 60, 60)
-                    state.logo = .Some(Picture { id: ui.ImageId { raw: id.to_u32() }, w: 60.0, h: 60.0 })
-                    windows.invalidate(.Main)
+                    if id != 0 {
+                        state.logo = .Some(Picture { id: ui.ImageId { raw: id.to_u32() }, w: 60.0, h: 60.0 })
+                        windows.invalidate(.Main)
+                    }
                 }
                 if take_drop(mut state) {
                     windows.invalidate(.Main)
                 }
-                plan(mut state)
+                if state.job.is_some() {
+                    poll(mut state)
+                    if state.job.is_none() {
+                        windows.invalidate(.Main)
+                    }
+                }
+                if state.plan_dirty {
+                    plan(mut state)
+                    state.plan_dirty = false
+                }
                 start_thumbs(mut state)
                 if load_pictures(mut state, windows.window_handle(.Main)) {
                     windows.invalidate(.Main)
                 }
-                windows.set_idle_wait_ms(if state.making.is_empty() { 1000 } else { 100 })
+                windows.set_idle_wait_ms(if state.job.is_some() { 50 } else if state.making.is_empty() { 1000 } else { 100 })
             }
             if state.picker is .Some(p) { return picker_output(p) }
             0

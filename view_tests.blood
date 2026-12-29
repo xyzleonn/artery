@@ -93,20 +93,73 @@ test "right-click opens a menu and a choice closes it" {
         let s = State {}
         enter(mut s, t.path(), "")
         update(mut s, .Context(0, 100.0, 100.0))
-        assert s.menu.is_some() && menu_items(s).len() == 9
+        assert s.menu.is_some() && s.menu_on_entry && menu_items(s).len() == 14
         let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        // The second entry of the menu is "copy".
-        w.input_with(mut s, .Down { x: 130.0, y: 142.0 }, draw) { mut s, move m, move c =>
+        // The third entry of the menu is "copy" (after "open" and "preview").
+        w.input_with(mut s, .Down { x: 130.0, y: 166.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
-        w.input_with(mut s, .Up { x: 130.0, y: 142.0 }, draw) { mut s, move m, move c =>
+        w.input_with(mut s, .Up { x: 130.0, y: 166.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
         assert s.menu.is_none() && s.clip.len() == 1
+        // Right-clicking empty space omits entry actions.
+        update(mut s, .ContextHere(100.0, 100.0))
+        assert s.menu.is_some() && !s.menu_on_entry && menu_items(s).len() == 6
+    }
+}
+
+test "scrolling moves viewport without changing selection, and overlays block mutating keys" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        for i in 0..30 {
+            std.sys.write_text(std.path.join(t.path(), "f$i.txt"), "x")?
+        }
+        let s = State { wait: true }
+        enter(mut s, t.path(), "")
+        assert s.sel == 0 && s.scroll == 0
+        update(mut s, .Scroll(5))
+        assert s.sel == 0 && s.scroll == 5
+        update(mut s, .ToggleHelp)
+        assert s.help
+        update(mut s, .Trash)
+        assert s.entries.len() == 30
+        update(mut s, .Cancel)
+        assert !s.help
+        update(mut s, .ToggleProps)
+        assert s.props
+        update(mut s, .Cancel)
+        assert !s.props
+        update(mut s, .PinHere)
+        assert s.bookmarks.len() == 1
+        update(mut s, .PinHere)
+        assert s.bookmarks.is_empty()
+    }
+}
+
+test "hovering repeatedly over a folder keeps s.over intact for drop" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.Fs.create_dir(std.path.join(t.path(), "target_dir"))?
+        let s = State {}
+        enter(mut s, t.path(), "")
+        let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
+        let sh = ui.FakeShell {}
+        // First move populates hover_path; subsequent moves inside the folder row must set and keep s.over intact.
+        for x in [450.0f32, 452.0, 454.0] {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Move { x, y: 171.0 }, draw) { mut s, move m, move c =>
+                update(mut s, move m)
+                c
+            }
+        }
+        assert leaf(s.over) == "target_dir"
     }
 }
 

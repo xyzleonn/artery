@@ -127,35 +127,37 @@ fn picker_next_char(text: str, i: u64) -> u64 {
     next
 }
 
-/// Portal filename globs with literal text, '*' and '?'.
+/// Portal filename globs with literal text, '*' and '?' (case-insensitive).
 fn picker_matches(name: str, pattern: str) -> bool {
+    let lname = lower(name)
+    let lpat = lower(pattern)
     let n: u64 = 0
     let p: u64 = 0
     let star: Option<u64> = .None
     let retry: u64 = 0
-    while n < name.len() {
-        if p < pattern.len() && pattern.byte(p) == '*' {
+    while n < lname.len() {
+        if p < lpat.len() && lpat.byte(p) == '*' {
             p += 1
             star = .Some(p)
             retry = n
-        } else if p < pattern.len() && pattern.byte(p) == '?' {
+        } else if p < lpat.len() && lpat.byte(p) == '?' {
             p += 1
-            n = picker_next_char(name, n)
-        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
+            n = picker_next_char(lname, n)
+        } else if p < lpat.len() && lpat.byte(p) == lname.byte(n) {
             p += 1
             n += 1
         } else if star is .Some(after) {
-            retry = picker_next_char(name, retry)
+            retry = picker_next_char(lname, retry)
             n = retry
             p = after
         } else {
             return false
         }
     }
-    while p < pattern.len() && pattern.byte(p) == '*' {
+    while p < lpat.len() && lpat.byte(p) == '*' {
         p += 1
     }
-    p == pattern.len()
+    p == lpat.len()
 }
 
 fn picker_visible(pick: Option<Picker>, entry: Entry) -> bool {

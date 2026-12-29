@@ -27,7 +27,7 @@ fn exchange(s: State, ending: str) -> str {
     std.path.join(s.run_dir, "artery-${s.pid}.$ending")
 }
 
-/// Says what a drag that starts now would carry.
+/// Says what a drag that starts now would carry (written atomically so C never reads 0 bytes).
 fn offer_drag(mut s: State) needs { std.sys.Fs } {
     if s.pid.is_empty() { return }
     let list = ""
@@ -35,8 +35,24 @@ fn offer_drag(mut s: State) needs { std.sys.Fs } {
         list.push(file_uri(path))
         list.push("\r\n")
     }
-    try { std.sys.write_text(exchange(s, "drag"), list)? } catch {
+    let part = exchange(s, "drag.part")
+    let dest = exchange(s, "drag")
+    try {
+        std.sys.write_text(part, list)?
+        std.sys.Fs.rename(part, dest)?
+    } catch {
         std.sys.IoError { .. } => s.note = "cannot prepare dragging"
+    }
+}
+
+/// Removes temporary drag files on exit.
+pub fn clear_drag_files(s: State) needs { std.sys.Fs } {
+    if s.pid.is_empty() { return }
+    for ending in ["drag", "drag.part", "drop", "drop.part"] {
+        let f = exchange(s, ending)
+        if taken(f) {
+            let _: bool = try { std.sys.Fs.remove(f)?; true } catch { std.sys.IoError { .. } => false }
+        }
     }
 }
 
@@ -46,6 +62,8 @@ pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     if s.pid.is_empty() { return false }
     let file = exchange(s, "drop")
     if !taken(file) { return false }
+    // Wait until any running job finishes rather than silently losing the drop.
+    if s.job.is_some() { return false }
     let report: Option<str> = try { .Some(std.sys.Fs.read_text(file)?) } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None
@@ -59,15 +77,17 @@ pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     }
     let lines = text.lines()
     if lines.is_empty() { return false }
-    let own = lines[0] == "own"
+    let own = lines[0].trim() == "own"
     let paths: Vec<str> = []
     for i in 1..lines.len() {
         let line = lines[i].trim()
-        if line.starts_with("file://") {
-            paths.push(percent_decode(line[7..line.len()].clone()))
+        if line.is_empty() || line.starts_with("#") { continue }
+        if uri_to_path(line) is .Some(p) {
+            paths.push(move p)
         }
     }
     let into = if !s.over.is_empty() && is_folder(s.over) { s.over.clone() } else { s.dir.clone() }
+    s.over = ""
     // Letting go where the files already are is not a mistake to report.
     let moving: Vec<str> = []
     for p in paths {
@@ -75,7 +95,7 @@ pub fn take_drop(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
             moving.push(p.clone())
         }
     }
-    if moving.is_empty() || busy(mut s) { return true }
-    transfer(mut s, moving, into, own)
+    if moving.is_empty() { return true }
+    let _ = transfer(mut s, moving, into, own)
     true
 }

@@ -33,7 +33,6 @@ fn ink(rgb: u32) -> ui.Color {
     ui.Color.from_rgb(rgb, 1.0)
 }
 
-@derive(Copy)
 struct Look {
     text: ui.StyleId,
     dim: ui.StyleId,
@@ -43,6 +42,7 @@ struct Look {
     brand: ui.StyleId,
     row: ui.StyleId,
     picked: ui.StyleId,
+    drop: ui.StyleId,
     plain: ui.StyleId,
     panel: ui.StyleId,
     button: ui.StyleId,
@@ -63,6 +63,7 @@ fn look_of(mut v: ui.View<Msg>) -> Look {
         brand: v.style(ui.Style { color: .Some(ink(PAPER)), font: display(22.0) }),
         row: v.style(ui.Style { hover_bg: .Some(ink(SURFACE)), clip_children: true }),
         picked: v.style(ui.Style { bg: .Some(ink(RAISED)), clip_children: true }),
+        drop: v.style(ui.Style { bg: .Some(ink(RAISED)), border_w: 1.0, border: .Some(ink(RED)), clip_children: true }),
         plain: v.style(ui.Style { clip_children: true }),
         panel: v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true }),
         button: v.style(ui.Style { bg: .Some(ink(SURFACE)), hover_bg: .Some(ink(RAISED)), border_w: 1.0, border: .Some(ink(EDGE)), hover_border: .Some(ink(STRONG)), clip_children: true }),
@@ -148,8 +149,9 @@ pub fn first_row(at: u64, len: u64, rows: u64) -> u64 {
 }
 
 /// Moving over a folder remembers it as the place a drop would go.
+/// Returns `.Take` when unchanged so `EV_MOVE` does not bubble to `blank_pointer` and wipe `s.over`.
 fn hover(over: str, known: str) -> ui.Reply<Msg> {
-    if over == known { .Pass } else { .Send(.Over(over.clone())) }
+    if over == known { .Take } else { .Send(.Over(over.clone())) }
 }
 
 /// A row of the middle column: left selects and opens, right opens the menu.
@@ -174,21 +176,21 @@ fn blank_pointer(move ev: ui.InputEvent, known: str) -> ui.Reply<Msg> {
     wheel(move ev)
 }
 
-/// What a click on a row does; the wheel moves the cursor.
+/// What a click on a row does; the wheel scrolls the viewport without moving selection.
 fn pointer(move ev: ui.InputEvent, move click: Msg, move double: Msg, move marked: Msg) -> ui.Reply<Msg> {
     match ev.kind {
         .Down { button, clicks } => {
             if !(button is .Left) { return .Pass }
             .Send(if ev.mods.cmd { marked } else if clicks >= 2 { double } else { click })
         }
-        .Wheel { dy, .. } => .Send(.Step(if dy > 0.0 { 3 } else { -3 })),
+        .Wheel { dy, .. } => .Send(.Scroll(if dy > 0.0 { 3 } else { -3 })),
         _ => .Pass,
     }
 }
 
 fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> {
     match ev.kind {
-        .Wheel { dy, .. } => .Send(.Step(if dy > 0.0 { 3 } else { -3 })),
+        .Wheel { dy, .. } => .Send(.Scroll(if dy > 0.0 { 3 } else { -3 })),
         _ => .Pass,
     }
 }
@@ -245,10 +247,36 @@ fn places(mut v: ui.View<Msg>, s: State, look: Look) {
     v.col("places", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill, style: look.panel }) { mut v =>
         heading(mut v, "title", "PLACES", look)
         for i in 0..s.places.len() {
-            let here = s.places[i].path == s.dir
-            v.row_ix(i, line_box(if here { look.picked } else { look.row })) { mut v =>
+            let p = s.places[i].path.clone()
+            let here = p == s.dir
+            let drop_on = !s.over.is_empty() && s.over == p
+            v.row_ix(i, line_box(if drop_on { look.drop } else if here { look.picked } else { look.row })) { mut v =>
                 v.on_click(Msg.Place(i))
                 nav(mut v, place_icon(s.places[i].name), s.places[i].name, here, 140.0, look)
+            }
+            if s.picker.is_none() {
+                v.on_input { move ev => if ev.kind is .Move { hover(p, s.over) } else { .Pass } }
+            }
+        }
+        if !s.bookmarks.is_empty() {
+            heading(mut v, "pinned", "PINNED", look)
+            for i in 0..s.bookmarks.len() {
+                let p = s.bookmarks[i].path.clone()
+                let here = p == s.dir
+                let drop_on = !s.over.is_empty() && s.over == p
+                v.row_ix(200 + i, line_box(if drop_on { look.drop } else if here { look.picked } else { look.row })) { mut v =>
+                    v.row("open", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: LINE }, gap: 8.0, align: .Center, style: look.plain }) { mut v =>
+                        v.on_click(Msg.Bookmark(i))
+                        nav(mut v, "\u{f08d}", s.bookmarks[i].name, here, 108.0, look)
+                    }
+                    v.row("unpin", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: LINE }, align: .Center, style: look.plain }) { mut v =>
+                        v.on_click(Msg.Unpin(i))
+                        v.text("mark", "\u{f00d}", look.quiet)
+                    }
+                }
+                if s.picker.is_none() {
+                    v.on_input { move ev => if ev.kind is .Move { hover(p, s.over) } else { .Pass } }
+                }
             }
         }
         if !s.drives.is_empty() {
@@ -256,7 +284,8 @@ fn places(mut v: ui.View<Msg>, s: State, look: Look) {
             for i in 0..s.drives.len() {
                 let at = s.drives[i].at.clone()
                 let here = !at.is_empty() && (s.dir == at || s.dir.starts_with("$at/"))
-                v.row_ix(100 + i, line_box(if here { look.picked } else { look.row })) { mut v =>
+                let drop_on = !at.is_empty() && !s.over.is_empty() && s.over == at
+                v.row_ix(100 + i, line_box(if drop_on { look.drop } else if here { look.picked } else { look.row })) { mut v =>
                     v.row("open", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: LINE }, gap: 8.0, align: .Center, style: look.plain }) { mut v =>
                         v.on_click(Msg.Drive(i))
                         nav(mut v, "\u{f0a0}", s.drives[i].name, here, 108.0, look)
@@ -267,6 +296,9 @@ fn places(mut v: ui.View<Msg>, s: State, look: Look) {
                             v.text("mark", "\u{f052} ", look.red)
                         }
                     }
+                }
+                if s.picker.is_none() && !at.is_empty() {
+                    v.on_input { move ev => if ev.kind is .Move { hover(at, s.over) } else { .Pass } }
                 }
             }
         }
@@ -332,9 +364,13 @@ fn crumbs(mut v: ui.View<Msg>, s: State, look: Look) {
             if i > first {
                 v.row_ix(100 + i, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v => v.text("sep", "\u{f105}", look.quiet) }
             }
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: sides(6.0, 6.0), style: look.row }) { mut v =>
+            let drop_on = !s.over.is_empty() && s.over == to
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: sides(6.0, 6.0), style: if drop_on { look.drop } else { look.row } }) { mut v =>
                 v.on_click(Msg.Go(to.clone()))
                 v.text("name", name, if last { look.red } else { look.dim })
+            }
+            if s.picker.is_none() {
+                v.on_input { move ev => if ev.kind is .Move { hover(to, s.over) } else { .Pass } }
             }
         }
     }
@@ -378,7 +414,8 @@ fn tabs(mut v: ui.View<Msg>, s: State, look: Look, room: f32) {
             let here = i == s.tab
             let dir = if here { s.dir.clone() } else { s.tabs[i].dir.clone() }
             let name = if dir == "/" { "/" } else { leaf(dir) }
-            v.col_ix(i, ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 32.0 }, style: if here { look.picked } else { look.row } }) { mut v =>
+            let drop_on = !s.over.is_empty() && s.over == dir
+            v.col_ix(i, ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 32.0 }, style: if drop_on { look.drop } else if here { look.picked } else { look.row } }) { mut v =>
                 v.row("line", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
                     v.row("open", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fixed { pt: 30.0 }, align: .Center, pad: sides(10.0, 4.0), style: look.plain }) { mut v =>
                         v.on_click(Msg.Tab(i))
@@ -392,6 +429,9 @@ fn tabs(mut v: ui.View<Msg>, s: State, look: Look, room: f32) {
                     }
                 }
                 rule(mut v, "under", 2.0, if here { look.accent } else { look.plain })
+            }
+            if s.picker.is_none() {
+                v.on_input { move ev => if ev.kind is .Move { hover(dir, s.over) } else { .Pass } }
             }
         }
         button(mut v, "add", "\u{f067}", "", .Some(.NewTab), look)
@@ -429,12 +469,14 @@ fn table(mut v: ui.View<Msg>, s: State, rows: u64, look: Look, dated: bool) {
                 v.text("t", if s.entries.is_empty() { "This folder is empty" } else { "Nothing matches" }, look.dim)
             }
         }
-        let first = first_row(s.sel, s.shown.len(), rows)
+        let first: u64 = if s.shown.len() <= rows { 0 } else { std.num.min(s.scroll, s.shown.len() - rows) }
         for at in first..std.num.min(first + rows, s.shown.len()) {
             let chosen = at == s.sel
             let entry = s.shown[at]
             let marked = s.marks.contains(s.entries[entry].name)
-            v.row_ix(at, ui.Box { h: .Fixed { pt: LINE }, gap: 8.0, align: .Center, pad: sides(0.0, 12.0), style: if chosen || marked { look.picked } else { look.row } }) { mut v =>
+            let folder = if s.entries[entry].dir { std.path.join(s.dir, s.entries[entry].name) } else { "" }
+            let drop_on = !folder.is_empty() && !s.over.is_empty() && s.over == folder
+            v.row_ix(at, ui.Box { h: .Fixed { pt: LINE }, gap: 8.0, align: .Center, pad: sides(0.0, 12.0), style: if drop_on { look.drop } else if chosen || marked { look.picked } else { look.row } }) { mut v =>
                 v.row("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: LINE }, style: if chosen { look.accent } else { look.plain } }) { mut v => v.text("t", "", look.plain) }
                 v.row("mark", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: LINE }, align: .Center }) { mut v =>
                     v.text("t", if marked { "\u{f14a} " } else { "" }, look.red)
@@ -458,11 +500,12 @@ fn table(mut v: ui.View<Msg>, s: State, rows: u64, look: Look, dated: bool) {
                     }
                 }
             }
-            let folder = if s.entries[entry].dir { std.path.join(s.dir, s.entries[entry].name) } else { "" }
             if s.picker is .Some(p) {
                 v.on_input { move ev =>
-                    if ev.kind is .Up { button: .Left } && !ev.mods.cmd && folder != "" {
-                        return .Send(.Release(at))
+                    if ev.kind is .Up { button: .Left } {
+                        let inside = ev.x >= 0.0 && ev.y >= 0.0 && ev.x < ev.rect.w && ev.y < ev.rect.h
+                        if inside && !ev.mods.cmd && folder != "" { return .Send(.Release(at)) }
+                        return .Pass
                     }
                     if ev.mods.cmd && !p.multi { return .Pass }
                     pointer(move ev, .Pick(at, 1), .Pick(at, 2), .MarkAt(at))
@@ -470,6 +513,14 @@ fn table(mut v: ui.View<Msg>, s: State, rows: u64, look: Look, dated: bool) {
             } else {
                 v.on_input { move ev => row_pointer(move ev, at, folder, s.over) }
             }
+        }
+        v.col("empty", ui.Box { h: .Fill, style: look.plain }) { mut v =>
+            v.text("t", "", look.plain)
+        }
+        if s.picker.is_some() {
+            v.on_input { move ev => wheel(move ev) }
+        } else {
+            v.on_input { move ev => blank_pointer(move ev, s.over) }
         }
     }
 }
@@ -486,6 +537,9 @@ fn details(mut v: ui.View<Msg>, s: State, w: f32, rows: u64, look: Look) {
         v.row("buttons", ui.Box { h: .Fixed { pt: 30.0 }, gap: 6.0, align: .Center }) { mut v =>
             button(mut v, "open", "", "Open", .Some(.Open), look)
             if s.picker.is_some() { return }
+            if !s.entries[i].dir {
+                button(mut v, "preview", "", "Preview", .Some(.Preview), look)
+            }
             if !s.entries[i].dir && archive_stem(name) is .Some(_) {
                 button(mut v, "extract", "", "Extract", .Some(.Extract), look)
             } else {
@@ -545,21 +599,22 @@ fn status(mut v: ui.View<Msg>, s: State, look: Look) {
 /// Every shortcut, shown by F1 or the keyboard button.
 fn help(mut v: ui.View<Msg>, look: Look) {
     let keys: Vec<(str, str)> = [
-        ("Enter", "open"), ("Backspace", "folder above"), ("Alt + \u{2190} \u{2192}", "back, forward"),
+        ("Enter / \u{2192}", "open"), ("Backspace / \u{2190}", "folder above"), ("Alt + \u{2190} \u{2192}", "back, forward"),
+        ("P", "preview in Iris"), ("Alt + Enter", "properties"), ("Ctrl + D", "pin / unpin folder"),
         ("Ctrl + F", "search"), ("Ctrl + L", "go to a path or server"), ("Ctrl + H", "hidden files"),
-        ("Space", "select"), ("Ctrl + click", "select"), ("Ctrl + A", "select all"),
+        ("F5 / Ctrl + R", "refresh"), ("Space / Ctrl + click", "select"), ("Ctrl + A", "select all"),
         ("Ctrl + C / X / V", "copy, cut, paste"), ("Ctrl + Z", "undo"), ("F2", "rename"),
-        ("Del", "move to trash"), ("Ctrl + Shift + N", "new folder"), ("Ctrl + T / W", "new tab, close tab"),
-        ("Ctrl + Tab", "next tab"), ("Ctrl + E", "eject drive"), ("Ctrl + Q", "quit"),
+        ("Del", "move to trash"), ("Ctrl + Shift + N", "new folder"), ("Ctrl + T / W / Tab", "tabs"),
+        ("Ctrl + E", "eject drive"), ("Ctrl + Q", "quit"),
     ]
     let paper = v.style(ui.Style { bg: .Some(ink(SURFACE)), border_w: 1.0, border: .Some(ink(RED)), overlay: true })
     v.col("shade", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed { pt: 420.0 }, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 14.0, specified: true }, style: paper }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed { pt: 440.0 }, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 14.0, specified: true }, style: paper }) { mut v =>
             v.row("title", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center }) { mut v => v.text("t", "SHORTCUTS", look.brand) }
             for i in 0..keys.len() {
                 let (key, what) = keys[i].clone()
                 v.row_ix(i, ui.Box { h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
-                    v.row("key", ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v => v.text("t", key, look.red) }
+                    v.row("key", ui.Box { w: .Fixed { pt: 185.0 }, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v => v.text("t", key, look.red) }
                     v.text("what", what, look.text)
                 }
             }
@@ -568,12 +623,55 @@ fn help(mut v: ui.View<Msg>, look: Look) {
     v.on_input { move ev => if ev.kind is .Down { .. } { .Send(.ToggleHelp) } else { .Pass } }
 }
 
+/// Properties overlay for the currently selected entry (Alt+Enter).
+fn props_view(mut v: ui.View<Msg>, s: State, look: Look) {
+    let .Some(i) = current(s) else { return }
+    let e = s.entries[i].clone()
+    let full = std.path.join(s.dir, e.name)
+    let kind = if e.dir { "Folder (${s.preview.len()} items)" } else { "File" }
+    let size = if e.dir { "-" } else { size_text(e.size) }
+    let facts: Vec<(str, str)> = [
+        ("NAME", e.name.clone()),
+        ("TYPE", kind),
+        ("SIZE", size),
+        ("MODIFIED", e.modified.clone()),
+        ("PATH", full),
+    ]
+    let paper = v.style(ui.Style { bg: .Some(ink(SURFACE)), border_w: 1.0, border: .Some(ink(RED)), overlay: true })
+    v.col("props-shade", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("props-card", ui.Box { w: .Fixed { pt: 480.0 }, gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 14.0, specified: true }, style: paper }) { mut v =>
+            v.row("title", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center }) { mut v => v.text("t", "PROPERTIES", look.brand) }
+            rule(mut v, "div", 1.0, look.edge)
+            for k in 0..facts.len() {
+                let (label, val) = facts[k].clone()
+                v.row_ix(k, ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+                    v.row("k", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", label, look.red) }
+                    v.row("v", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, style: look.plain }) { mut v => v.text("t", val, look.text) }
+                }
+            }
+            rule(mut v, "div2", 1.0, look.edge)
+            v.row("btns", ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "copypath", "", "Copy path", .Some(.CopyPath), look)
+                if !e.dir {
+                    button(mut v, "preview", "", "Preview", .Some(.Preview), look)
+                }
+                gap(mut v, "sp")
+                button(mut v, "close", "", "Close", .Some(.ToggleProps), look)
+            }
+        }
+    }
+    v.on_input { move ev => if ev.kind is .Down { .. } { .Send(.ToggleProps) } else { .Pass } }
+}
+
 /// What the right-click menu offers.
 fn menu_items(s: State) -> Vec<(str, str, Msg)> {
     let out: Vec<(str, str, Msg)> = []
-    let on_entry = current(s).is_some()
+    let on_entry = s.menu_on_entry && current(s).is_some()
     if on_entry {
         out.push(("open", "Enter", .Open))
+        if current(s) is .Some(i) && !s.entries[i].dir {
+            out.push(("preview", "P", .Preview))
+        }
         out.push(("copy", "^C", .Copy))
         out.push(("cut", "^X", .Cut))
     }
@@ -587,9 +685,13 @@ fn menu_items(s: State) -> Vec<(str, str, Msg)> {
         if archive_stem(current_name(s)) is .Some(_) {
             out.push(("extract here", "", .Extract))
         }
+        out.push(("copy path", "", .CopyPath))
+        out.push(("properties", "Alt+Enter", .ToggleProps))
     }
     out.push(("new folder", "^⇧N", .StartNew))
+    out.push(("pin folder", "^D", .PinHere))
     out.push(("terminal here", "", .Terminal))
+    out.push(("refresh", "F5", .Refresh))
     out.push((if s.hidden { "hide hidden files" } else { "show hidden files" }, "^H", .ToggleHidden))
     out
 }
@@ -646,11 +748,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 rule(mut v, "under", 1.0, look.edge)
                 table(mut v, s, rows, look, wide >= 760.0)
-                if s.picker.is_some() {
-                    v.on_input { move ev => wheel(move ev) }
-                } else {
-                    v.on_input { move ev => blank_pointer(move ev, s.over) }
-                }
             }
             if wide >= 1000.0 {
                 v.col("split2", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: look.edge }) { mut v => v.text("t", "", look.edge) }
@@ -666,11 +763,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     if s.menu is .Some(at) {
         menu(mut v, s, at, look)
     }
+    if s.props {
+        props_view(mut v, s, look)
+    }
     if s.help {
         help(mut v, look)
     }
     }
-    keys(mut v, s.mode, s.picker)
+    keys(mut v, s)
 }
 
 fn picker_bar(mut v: ui.View<Msg>, p: Picker, mode: Mode, look: Look) {
@@ -697,13 +797,20 @@ fn picker_bar(mut v: ui.View<Msg>, p: Picker, mode: Mode, look: Look) {
     }
 }
 
-fn keys(mut v: ui.View<Msg>, mode: Mode, picker: Option<Picker>) {
+fn keys(mut v: ui.View<Msg>, s: State) {
+    let mode = s.mode
+    let picker = s.picker
     let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'q' }, ctrl, Msg.Quit)
+    if s.help || s.props || s.menu.is_some() {
+        v.key(.Escape, ui.Mods {}, Msg.Cancel)
+        if s.help { v.key(.F { n: 1 }, ui.Mods {}, Msg.ToggleHelp) }
+        return
+    }
     v.key(.Up, ui.Mods {}, Msg.Step(-1))
     v.key(.Down, ui.Mods {}, Msg.Step(1))
     v.key(.PageUp, ui.Mods {}, Msg.Step(-15))
     v.key(.PageDown, ui.Mods {}, Msg.Step(15))
-    v.key(.Char { ch: 'q' }, ctrl, Msg.Quit)
     if picker.is_none() { v.key(.F { n: 1 }, ui.Mods {}, Msg.ToggleHelp) }
     if mode != .Browse {
         v.key(.Enter, ui.Mods {}, Msg.Submit)
@@ -734,6 +841,11 @@ fn keys(mut v: ui.View<Msg>, mode: Mode, picker: Option<Picker>) {
     v.key(.Space, ui.Mods {}, Msg.Mark(1))
     v.key(.Down, ui.Mods { shift: true }, Msg.Mark(1))
     v.key(.Up, ui.Mods { shift: true }, Msg.Mark(-1))
+    v.key(.Char { ch: 'p' }, ui.Mods {}, Msg.Preview)
+    v.key(.Enter, ui.Mods { opt: true }, Msg.ToggleProps)
+    v.key(.Char { ch: 'd' }, ctrl, Msg.PinHere)
+    v.key(.F { n: 5 }, ui.Mods {}, Msg.Refresh)
+    v.key(.Char { ch: 'r' }, ctrl, Msg.Refresh)
     v.key(.Char { ch: 'a' }, ctrl, Msg.MarkAll)
     v.key(.Char { ch: 'c' }, ctrl, Msg.Copy)
     v.key(.Char { ch: 'x' }, ctrl, Msg.Cut)

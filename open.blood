@@ -1,9 +1,29 @@
 namespace artery
 
+/// Decodes a local `file://` URI (`file:///...` or `file://localhost/...`).
+/// Returns `.None` for non-file URIs or remote hosts.
+pub fn uri_to_path(uri: str) -> Option<str> {
+    let clean = uri.trim()
+    if !clean.starts_with("file://") { return .None }
+    let rest = clean[7..clean.len()].clone()
+    let raw = if rest.starts_with("/") {
+        rest
+    } else if rest.starts_with("localhost/") {
+        rest[9..rest.len()].clone()
+    } else {
+        return .None
+    }
+    .Some(percent_decode(raw))
+}
+
 /// What another program may hand us: a folder, a file, a `file://` address or a relative path.
 /// Returns the folder to show and the name to put the cursor on.
 pub fn start_at(arg: str, cwd: str) -> Pair needs { std.sys.Fs } {
-    let path = if arg.starts_with("file://") { percent_decode(arg[7..arg.len()].clone()) } else { arg.clone() }
+    let path = if arg.starts_with("file://") {
+        uri_to_path(arg) ?? arg.clone()
+    } else {
+        arg.clone()
+    }
     let full = if path.starts_with("/") { path.clone() } else { std.path.join(cwd, path) }
     let tidy = std.path.normalize(full)
     if is_folder(tidy) || !taken(tidy) {
