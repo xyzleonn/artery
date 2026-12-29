@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/blood-0.0.23-dc1f3a?style=flat-square&labelColor=131211" alt="Blood 0.0.23">
   <img src="https://img.shields.io/badge/window-pkg%2Fui_%2B_wgpu-f2f0eb?style=flat-square&labelColor=131211" alt="pkg/ui and wgpu">
-  <img src="https://img.shields.io/badge/tests-31%2F31_passing-84e6ae?style=flat-square&labelColor=131211" alt="31 of 31 tests passing">
+  <img src="https://img.shields.io/badge/tests-40%2F40_passing-84e6ae?style=flat-square&labelColor=131211" alt="40 of 40 tests passing">
   <img src="https://img.shields.io/badge/lint-0_findings-dc1f3a?style=flat-square&labelColor=131211" alt="0 lint findings">
   <img src="https://img.shields.io/badge/platform-linux_wayland-a2a2a2?style=flat-square&labelColor=131211" alt="Linux, Wayland">
   <img src="https://img.shields.io/badge/license-MIT-9e9a94?style=flat-square&labelColor=131211" alt="MIT">
@@ -38,6 +38,9 @@
 
 - **An ordinary explorer:** back, forward and up, a path where every part is a button, tabs, places and drives on the left.
 - **A table you can sort** by name, size or date, with small pictures for images and videos.
+- **Search** the shown folder, or all folders below it, and work with the results as in any folder.
+- **Open with** lists the installed programs for a file, also those that run in a terminal.
+- **Pinned folders** in the sidebar, and properties of a file.
 - **A preview panel** with text, pictures, video frames or the contents of a folder.
 - **Nothing gets written over:** a taken name becomes `name (2)`. Delete moves to the trash, and `Ctrl+Z` undoes copy, move, rename, new folder and trash.
 - **Drag and drop** inside the window and to and from other programs.
@@ -65,7 +68,7 @@
 
 ## `▸` install &amp; run (linux, wayland)
 
-Needs: **Blood 0.0.23**, Clang 19+, Git, a Vulkan driver, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked to `~/.local/wgpu-native`, the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development packages, the **JetBrainsMono Nerd Font** and **Anton** fonts, and `python3`, `xdg-utils`, `gio`, `udisks2`, `libarchive` (`bsdtar`) and `ffmpegthumbnailer`. The terminal button opens `foot`.
+Needs: **Blood 0.0.23**, Clang 19+, Git, a Vulkan driver, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked to `~/.local/wgpu-native`, the Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development packages, the **JetBrainsMono Nerd Font** and **Anton** fonts, and `python3`, `xdg-utils`, `gio`, `udisks2`, `fd`, `libarchive` (`bsdtar`) and `ffmpegthumbnailer`. The terminal button opens `foot`.
 
 ```sh
 git clone https://github.com/xyzleonn/artery.git
@@ -97,6 +100,11 @@ The first build clones Blood v0.0.23 into `~/.cache/artery`, because `pkg/ui` on
 | Right or Enter | open |
 | Left or Backspace | folder above |
 | Ctrl+F | search this folder |
+| Ctrl+Shift+F | search all folders below |
+| Ctrl+D | pin or unpin this folder |
+| Alt+Enter | properties |
+| P | open the file in Iris |
+| F5, Ctrl+R | refresh |
 | Ctrl+Shift+N | new folder |
 | F2 | rename |
 | Delete | move to the trash |

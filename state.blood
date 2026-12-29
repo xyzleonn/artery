@@ -7,6 +7,8 @@ pub enum Mode {
     NewFolder
     Rename
     Location
+    /// Typing a name to look for in all folders below.
+    Find
 }
 
 @derive(std.Eq, Copy)
@@ -56,8 +58,6 @@ pub struct State {
     pub help: bool = false,
     /// The properties overlay is showing.
     pub props: bool = false,
-    /// The icon on the graphics card, for the top bar.
-    pub logo: Option<Picture> = Option.None,
     /// What is inside the folder under the cursor.
     pub preview: Vec<Entry> = [],
     /// Size and date of what is under the cursor.
@@ -72,6 +72,10 @@ pub struct State {
     pub mode: Mode = Mode.Browse,
     pub input: str = "",
     pub note: str = "",
+    /// What `entries` was searched for below `dir`; empty when it is just the folder.
+    pub find: str = "",
+    /// The apps the menu offers under "open with".
+    pub apps: Vec<App> = [],
     /// Marked names in `dir`.
     pub menu: Option<Spot> = Option.None,
     /// True when the context menu was opened on an entry rather than empty space.
@@ -135,6 +139,12 @@ pub enum Msg {
     Place(u64)
     ToggleHidden
     StartFilter
+    /// Search the folders below too, for what is typed in the filter if there is something.
+    StartFind
+    /// Go to the folder a search result is in.
+    ShowInFolder
+    OpenWith
+    Launch(str)
     StartNew
     StartRename
     Trash
@@ -356,6 +366,7 @@ pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
     let measured = measure(dir, entries)
     s.entries = arrange(measured, s.sort, s.reversed)
     s.dir = move dir
+    s.find = ""
     s.mode = .Browse
     s.input = ""
     s.note = ""
@@ -364,9 +375,15 @@ pub fn enter(mut s: State, move dir: str, name: str) needs { std.sys.Fs } {
     refilter(mut s, name)
 }
 
-fn reload(mut s: State, name: str) needs { std.sys.Fs } {
+fn reload(mut s: State, name: str) needs { std.sys.Fs, std.sys.Process } {
     let at = s.sel
-    enter(mut s, s.dir.clone(), name)
+    let marks = s.marks.clone()
+    if s.find.is_empty() {
+        enter(mut s, s.dir.clone(), name)
+    } else {
+        find_below(mut s, s.find.clone(), name)
+        s.marks = move marks
+    }
     if current_name(s) != name && at < s.shown.len() {
         s.sel = at
         look(mut s)
@@ -527,7 +544,7 @@ fn transfer(mut s: State, sources: Vec<str>, into: str, cut: bool) -> bool needs
 }
 
 /// Finishes the job once its status file is there.
-fn poll(mut s: State) needs { std.sys.Fs } {
+fn poll(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     let .Some(job) = std.mem.replace(mut s.job, Option<Job>.None) else { return }
     let failed: Option<str> = try { .Some(std.sys.Fs.read_text(job.status)?) } catch {
         std.sys.IoError { .. } => .None
@@ -737,6 +754,7 @@ fn submit(mut s: State) needs { std.sys.Fs, std.sys.Process } {
         .Browse => open_current(mut s),
         .Filter => open_current(mut s),
         .Location => go_to(mut s, name),
+        .Find => find_below(mut s, move name, ""),
         .NewFolder => {
             try {
                 new_folder(s.dir, name)?
@@ -833,10 +851,13 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
             return
         }
     }
+    let spot = Spot { x: 300.0, y: 140.0 }
     // Choosing anything closes the menu; so does Escape, which does nothing else then.
     if !(msg is .Poll) && !(msg is .Over(_)) && !(msg is .Release(_)) {
         let was_open = s.menu.is_some()
+        spot = s.menu ?? spot
         s.menu = .None
+        s.apps = []
         s.menu_on_entry = false
         if was_open && (msg is .Cancel) { return }
     }
@@ -855,6 +876,14 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
             s.menu_on_entry = false
         }
         .CloseMenu => {}
+        .OpenWith => open_with(mut s, spot),
+        .Launch(entry) => launch_app(mut s, entry),
+        .ShowInFolder => {
+            if current(s).is_some() {
+                let path = current_path(s)
+                enter(mut s, parent_of(path), leaf(path))
+            }
+        }
         .Scroll(by) => scroll_by(mut s, by),
         .Preview => {
             s.props = false
@@ -930,6 +959,10 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
         .Last => move_to(mut s, std.u64.MAX),
         .Open => open_current(mut s),
         .Back => {
+            if !s.find.is_empty() {
+                enter(mut s, s.dir.clone(), "")
+                return
+            }
             let above = parent_of(s.dir)
             if !above.is_empty() {
                 let from = leaf(s.dir)
@@ -985,6 +1018,16 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
             s.mode = .Filter
             s.input = ""
         }
+        .StartFind => {
+            if s.picker.is_some() { return }
+            if s.mode == .Filter && !s.input.is_empty() {
+                find_below(mut s, s.input.clone(), "")
+            } else {
+                s.mode = .Find
+                s.input = ""
+                s.note = ""
+            }
+        }
         .StartNew => {
             s.mode = .NewFolder
             s.input = ""
@@ -992,6 +1035,11 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
         }
         .StartRename => {
             if current(s).is_some() {
+                // A search result is renamed where it is.
+                if !s.find.is_empty() {
+                    let path = current_path(s)
+                    enter(mut s, parent_of(path), leaf(path))
+                }
                 s.input = current_name(s)
                 s.mode = .Rename
                 s.note = ""
@@ -1039,14 +1087,19 @@ fn act(mut s: State, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
         .Submit => submit(mut s),
         .Cancel => {
             if s.mode == .Browse {
-                if s.marks.is_empty() { s.clip = [] }
-                s.marks = []
+                if s.marks.is_empty() && s.find.is_empty() { s.clip = [] }
+                if !s.marks.is_empty() {
+                    s.marks = []
+                    s.note = ""
+                    return
+                }
             }
             let name = current_name(s)
+            let leave = s.mode == .Browse && !s.find.is_empty()
             s.mode = .Browse
             s.input = ""
             s.note = ""
-            refilter(mut s, name)
+            if leave { enter(mut s, s.dir.clone(), "") } else { refilter(mut s, name) }
         }
         .Quit => {}
     }

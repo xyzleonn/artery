@@ -93,16 +93,16 @@ test "right-click opens a menu and a choice closes it" {
         let s = State {}
         enter(mut s, t.path(), "")
         update(mut s, .Context(0, 100.0, 100.0))
-        assert s.menu.is_some() && s.menu_on_entry && menu_items(s).len() == 14
+        assert s.menu.is_some() && s.menu_on_entry && menu_items(s).len() == 15
         let w = ui.Scene.open<Msg>(64, 1000.0, 640.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        // The third entry of the menu is "copy" (after "open" and "preview").
-        w.input_with(mut s, .Down { x: 130.0, y: 166.0 }, draw) { mut s, move m, move c =>
+        // The fourth entry of the menu is "copy" (after "open", "open with" and "preview").
+        w.input_with(mut s, .Down { x: 130.0, y: 190.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }
-        w.input_with(mut s, .Up { x: 130.0, y: 166.0 }, draw) { mut s, move m, move c =>
+        w.input_with(mut s, .Up { x: 130.0, y: 190.0 }, draw) { mut s, move m, move c =>
             update(mut s, move m)
             c
         }

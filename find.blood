@@ -1,0 +1,116 @@
+namespace artery
+
+// Search below the shown folder with `fd`, and "Open with" from the installed app entries.
+
+/// More hits than this are not listed.
+const MOST_HITS: u64 = 500
+
+/// An installed app that opens the chosen file.
+pub struct App {
+    pub name: str,
+    /// Its desktop entry.
+    pub entry: str,
+}
+
+/// Turns the NUL separated paths `fd` prints into names below the shown folder.
+/// `fd` ends folders with a slash.
+pub fn read_hits(printed: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for part in printed.split("\u{0}") {
+        let from: u64 = if part.starts_with("./") { 2 } else { 0 }
+        let folder = part.ends_with("/")
+        let to = if folder { part.len() - 1 } else { part.len() }
+        if to <= from { continue }
+        out.push(Entry { name: part[from..to].clone(), dir: folder })
+    }
+    out
+}
+
+/// Lists everything below the shown folder whose name contains `needle`.
+fn find_below(mut s: State, move needle: str, name: str) needs { std.sys.Fs, std.sys.Process } {
+    s.mode = .Browse
+    s.input = ""
+    if needle.is_empty() { return }
+    // A slow drive gives what it found within the time.
+    let script = "command -v fd >/dev/null || exit 1; timeout 5 fd --fixed-strings --ignore-case --no-ignore $$4 --max-results \"$$3\" -0 --base-directory \"$$1\" -- \"$$2\" 2>/dev/null; true"
+    let hidden = if s.hidden { "--hidden" } else { "" }
+    let .Some(printed) = output("sh", ["-c", move script, "sh", s.dir.clone(), needle.clone(), "$MOST_HITS", hidden.clone()]) else {
+        s.note = "cannot search: fd is not installed"
+        return
+    }
+    let hits = read_hits(printed)
+    for e in mut hits {
+        if !e.dir && is_folder(std.path.join(s.dir, e.name)) { e.dir = true }
+    }
+    let measured = measure(s.dir, hits)
+    s.entries = arrange(measured, s.sort, s.reversed)
+    s.find = move needle
+    s.marks = []
+    s.sel = 0
+    s.scroll = 0
+    refilter(mut s, name)
+    s.note = if s.entries.len() >= MOST_HITS { "only the first $MOST_HITS" } else { "" }
+}
+
+/// Reads the lines "entry<TAB>name" of `APPS`.
+pub fn read_apps(printed: str) -> Vec<App> {
+    let out: Vec<App> = []
+    for line in printed.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() {
+            out.push(App { entry: parts[0].clone(), name: parts[1].clone() })
+        }
+    }
+    out
+}
+
+// The type of an empty file comes from its name.
+const APPS: str = "kind() { gio info -a \"$$2\" -- \"$$1\" | sed -n \"s/^ *$$2: //p\"; }; t=$$(kind \"$$1\" standard::content-type); [ \"$$t\" != application/x-zerosize ] || t=$$(kind \"$$1\" standard::fast-content-type); LC_ALL=C gio mime \"$$t\" | sed -n 's/^\t//p' | awk '!seen[$$0]++' | while IFS= read -r id; do printf '%s\\n' \"$${XDG_DATA_HOME:-$$HOME/.local/share}:$${XDG_DATA_DIRS:-/usr/local/share:/usr/share}\" | tr ':' '\\n' | while IFS= read -r d; do f=$$d/applications/$$id; [ -f \"$$f\" ] || continue; printf '%s\\t%s\\n' \"$$f\" \"$$(sed -n 's/^Name=//p' \"$$f\" | head -n 1)\"; break; done; done"
+
+/// Shows the apps for the file under the cursor where the menu was.
+fn open_with(mut s: State, at: Spot) needs { std.sys.Process } {
+    let .Some(i) = current(s) else { return }
+    if s.entries[i].dir { return }
+    s.apps = read_apps(output("sh", ["-c", APPS.clone(), "sh", current_path(s)]) ?? "")
+    if s.apps.is_empty() {
+        s.note = "no app for ${s.entries[i].name}"
+        return
+    }
+    s.menu = .Some(at)
+    s.menu_on_entry = true
+}
+
+/// The shell command of a desktop entry that wants a terminal, with the file as its first argument.
+pub fn terminal_command(entry: str) -> Option<str> {
+    let wants = false
+    let exec = ""
+    for line in entry.lines() {
+        if line.trim() == "Terminal=true" { wants = true }
+        if exec.is_empty() && line.starts_with("Exec=") { exec = line[5..line.len()].clone() }
+    }
+    if !wants || exec.is_empty() { return .None }
+    let command = ""
+    for word in exec.split(" ") {
+        if word.len() == 2 && word.starts_with("%") { continue }
+        command.push(word.replace("%%", "%"))
+        command.push(" ")
+    }
+    command.push("\"$$1\"")
+    .Some(move command)
+}
+
+/// `gio` starts windows; it does not know foot, so programs for a terminal are put into it here.
+fn launch_app(mut s: State, entry: str) needs { std.sys.Fs, std.sys.Process } {
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text(entry)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    let started = if terminal_command(text ?? "") is .Some(command) {
+        run("sh", ["-c", "setsid -f foot sh -c \"$$1\" sh \"$$2\" >/dev/null 2>&1", "sh", command.clone(), current_path(s)])
+    } else {
+        run("sh", ["-c", "setsid -f gio launch \"$$1\" \"$$2\" >/dev/null 2>&1", "sh", entry.clone(), current_path(s)])
+    }
+    if !started {
+        s.note = "cannot open ${current_name(s)}"
+    }
+}

@@ -1,0 +1,77 @@
+namespace artery
+
+test "hits become names below the folder" {
+    let hits = read_hits("./a b/Note.txt\u{0}./a b/notes/\u{0}")
+    assert hits.len() == 2
+    assert hits[0].name == "a b/Note.txt" && !hits[0].dir
+    assert hits[1].name == "a b/notes" && hits[1].dir
+    assert read_hits("").is_empty()
+}
+
+test "app lines need an entry and a name" {
+    let apps = read_apps("/x/zed.desktop\tZed\nbroken\n/x/no-name.desktop\t\n")
+    assert apps.len() == 1 && apps[0].name == "Zed" && apps[0].entry == "/x/zed.desktop"
+}
+
+test "programs for a terminal get the file as an argument" {
+    assert terminal_command("[Desktop Entry]\nExec=vim %F\nTerminal=true\n") == .Some("vim \"$$1\"")
+    assert terminal_command("[Desktop Entry]\nExec=zed %F\nTerminal=false\n").is_none()
+}
+
+test "a search below the folder finds, acts and leaves" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("artery")?
+        defer t.close_quiet()
+        std.sys.Fs.make_dir_all(std.path.join(t.path(), "a b/deep"))?
+        std.sys.write_text(std.path.join(t.path(), "a b/deep/Note.txt"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "a b/-note"), "x")?
+        std.sys.write_text(std.path.join(t.path(), "other"), "x")?
+        let s = State { wait: true }
+        enter(mut s, t.path(), "")
+        update(mut s, .StartFilter)
+        update(mut s, .Input("NOTE"))
+        assert s.shown.is_empty()
+        update(mut s, .StartFind)
+        assert s.mode == .Browse && s.shown.len() == 2
+        update(mut s, .First)
+        assert current_name(s) == "a b/-note"
+
+        // What is packed keeps its folder, although the names come from below.
+        update(mut s, .MarkAll)
+        update(mut s, .Compress)
+        assert taken(std.path.join(t.path(), "archive.zip"))
+        let listed = output("bsdtar", ["-tf", std.path.join(t.path(), "archive.zip")]) ?? ""
+        assert listed.contains("a b/deep/Note.txt")
+        assert s.find == "NOTE" && s.shown.len() == 2
+
+        // Renaming goes to the folder of the result.
+        update(mut s, .Last)
+        update(mut s, .StartRename)
+        assert leaf(s.dir) == "deep" && s.input == "Note.txt" && s.find.is_empty()
+        update(mut s, .Cancel)
+        update(mut s, .HistoryBack)
+        assert s.dir == t.path()
+
+        update(mut s, .StartFind)
+        update(mut s, .Input("note"))
+        update(mut s, .Submit)
+        assert s.shown.len() == 2
+        update(mut s, .Copy)
+        update(mut s, .Cancel)
+        assert s.find.is_empty() && s.shown.len() == 3 && s.clip.len() == 1
+        update(mut s, .StartFind)
+        update(mut s, .Input("*"))
+        update(mut s, .Submit)
+        assert s.shown.is_empty()
+        update(mut s, .Back)
+        assert s.dir == t.path() && s.shown.len() == 3
+    }
+}
+
+test "the menu turns into the list of apps" {
+    let s = State { apps: [App { name: "Zed", entry: "/x/zed.desktop" }] }
+    let items = menu_items(s)
+    assert items.len() == 1
+    let (name, _key, msg) = items[0].clone()
+    assert name == "Zed" && msg is .Launch(_)
+}

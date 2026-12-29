@@ -35,7 +35,7 @@ fn compress(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     let names: Vec<str> = []
     for p in picked {
         // `./` keeps bsdtar from reading a name like `@x` as something else.
-        names.push("./${leaf(p)}")
+        names.push("./${p[(if s.dir == "/" { 1 } else { s.dir.len() + 1 })..p.len()]}")
     }
     let base = if picked.len() == 1 { "${leaf(picked[0])}.zip" } else { "archive.zip" }
     let target = std.path.join(s.dir, free_name(s.dir, base, false, []))

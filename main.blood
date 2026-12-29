@@ -107,8 +107,8 @@ pub fn main() -> u8 {
             let title = if state.picker is .Some(p) { "${p.title} - Artery" } else { "Artery" }
             let windows = ui.app.Runner.open<Win, Msg>()
             defer windows.close()
-            windows.font(ui.FACE_USER, "JetBrainsMono Nerd Font")
-            windows.font(ui.FACE_USER + 1u8, "Anton")
+            windows.font(ui.FACE_USER, "Inter Medium")
+            windows.font(ui.FACE_USER + 1u8, "JetBrainsMono Nerd Font")
             let looked: u64 = 0
             let _ = find_drives(mut state)
             while windows.next(
@@ -122,16 +122,6 @@ pub fn main() -> u8 {
                 if now - looked > 3000000000 {
                     looked = now
                     if find_drives(mut state) {
-                        windows.invalidate(.Main)
-                    }
-                }
-                let window = windows.window_handle(.Main)
-                if window != 0 && state.logo.is_none() {
-                    // Twice the size it is shown at, for sharp edges on dense screens.
-                    let pixels = logo_pixels(60)
-                    let id = ui.WindowHost.image(window, 0, pixels.view_of(), 60, 60)
-                    if id != 0 {
-                        state.logo = .Some(Picture { id: ui.ImageId { raw: id.to_u32() }, w: 60.0, h: 60.0 })
                         windows.invalidate(.Main)
                     }
                 }
